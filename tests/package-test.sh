@@ -21,7 +21,7 @@ t() { local what=$1; shift; if "$@" >/dev/null 2>&1; then pass "$what"; else fai
 section() { printf '\n########## %s\n' "$*"; }
 T=$(mktemp -d); moved_hsk=0
 # (an existing stream block file, moved aside in section 6, always goes back)
-trap '[ "$moved_hsk" = 1 ] && sudo mv "$T/hsk.conf" "$HSK" && sudo systemctl reload nginx; rm -rf "$T"; [ -z "$BITCOIND" ] || sudo pkill -u electrs-test bitcoind 2>/dev/null' EXIT
+trap '[ "$moved_hsk" = 1 ] && sudo mv "$T/hsk.conf" "$HSK" && sudo systemctl reload nginx; rm -rf "$T"; sudo rm -rf /srv/electrs-test-ca; [ -z "$BITCOIND" ] || sudo pkill -u electrs-test bitcoind 2>/dev/null' EXIT
 CONF=/etc/electrs/config.toml
 since() { date '+%Y-%m-%d %H:%M:%S'; }
 logged() {  # since pattern [seconds]
@@ -112,11 +112,21 @@ fi
 
 section "6. nginx TLS proxy (electrs-nginx)"
 NG=/etc/electrs/nginx.env
-# A stream { } block this machine's nginx already has in modules-enabled (not electrs-nginx's own),
-# if any: the test then covers both cases by moving it aside for a while.
-HSK=$(grep -l '^[[:space:]]*stream[[:space:]]*{' /etc/nginx/modules-enabled/*.conf 2>/dev/null | grep -v '/90-electrs-stream\.conf$' | head -n 1 || true)
-HSK_DIR=$( [ -z "$HSK" ] || sed -n 's#^[[:space:]]*include[[:space:]]\{1,\}\(/[^ ;]*\)/\*\(\.conf\)\{0,1\};.*#\1#p' "$HSK" | head -n 1)
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends nginx libnginx-mod-stream openssl >/dev/null 2>&1
+# A stream { } block this machine's nginx already has (not electrs-nginx's own), from the
+# whole configuration (nginx -T): its file, and the first directory it includes. A block in a
+# file of modules-enabled can be moved aside for a while, so that every case is tested; one
+# in nginx.conf itself cannot, and then only the existing-block case runs.
+BLOCKS=$(sudo nginx -T 2>/dev/null | awk '
+  /^# configuration file / { f = $4; sub(/:$/, "", f); inb = 0; next }
+  { l = $0; sub(/#.*/, "", l)
+    if (!inb && f !~ /90-electrs-stream\.conf$/ && l ~ /^[ \t]*stream[ \t]*\{/) { inb = 1; d = 0; blk = f }
+    if (inb) {
+      if (match(l, /include[ \t]+\/[^ \t;]*\/\*(\.conf)?[ \t]*;/)) {
+        x = substr(l, RSTART, RLENGTH); sub(/^include[ \t]+/, "", x); sub(/\/\*(\.conf)?[ \t]*;$/, "", x); print blk " " x }
+      n = gsub(/\{/, "{", l); d += n; n = gsub(/\}/, "}", l); d -= n; if (d <= 0 && l ~ /\}/) inb = 0 } }' | head -n 1)
+BLOCK_FILE=${BLOCKS%% *}; HSK_DIR=${BLOCKS#* }; [ -n "$BLOCKS" ] || { BLOCK_FILE=''; HSK_DIR=''; }
+HSK=''; case $BLOCK_FILE in /etc/nginx/modules-enabled/*) HSK=$BLOCK_FILE ;; esac
 t "manual pages installed" bash -c "man -w 1 electrs && man -w 8 electrs-nginx"
 t "nginx settings file created, nothing enabled" bash -c "sudo test -f $NG && ! sudo test -e /etc/nginx/streams-enabled/electrs.conf"
 t "without sudo: says to run as root" bash -c "! /usr/sbin/electrs-nginx status 2>&1 | grep -q '^enabled' && /usr/sbin/electrs-nginx status 2>&1 | grep -q 'run as root: sudo electrs-nginx status'"
@@ -124,7 +134,8 @@ O=(--name electrs.test --listen 127.0.0.1:50992)
 t "enable refuses without a certificate, nginx.env unchanged" bash -c "c=\$(sudo cat $NG); ! sudo electrs-nginx enable ${O[*]} && [ \"\$(sudo cat $NG)\" = \"\$c\" ] && ! sudo test -e /etc/electrs/nginx.state"
 t "a bad option is refused, nginx.env unchanged" bash -c "c=\$(sudo cat $NG); ! sudo electrs-nginx enable --listen 'x;y' && [ \"\$(sudo cat $NG)\" = \"\$c\" ]"
 # a test CA (as mkcert makes one), a leaf that is not a CA, an unrelated key
-CA=$T/ca; mkdir -p "$CA"
+# (under /srv, not /tmp: electrs-tls-renew.service has a private /tmp and must read the CA)
+CA=/srv/electrs-test-ca; sudo rm -rf "$CA"; sudo install -d -m 0755 -o "$(id -u)" "$CA"
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$CA/rootCA-key.pem" -out "$CA/rootCA.pem" -days 3650 -subj "/CN=electrs test CA" \
   -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" >/dev/null 2>&1
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$CA/leaf-key.pem" -out "$CA/leaf.pem" -days 30 -subj "/CN=leaf" -addext "basicConstraints=CA:FALSE" >/dev/null 2>&1
@@ -140,7 +151,12 @@ tls_ok() {  # TLS handshake on 127.0.0.1:50992 verified against the test CA for 
 }
 site() { sudo sed -n 's/^SITE=//p' /etc/electrs/nginx.state 2>/dev/null; }
 OWN=/etc/nginx/modules-enabled/90-electrs-stream.conf
-if [ -n "$HSK" ] && [ -n "$HSK_DIR" ]; then
+if [ -n "$BLOCK_FILE" ] && [ -z "$HSK" ]; then
+  # a stream block in nginx.conf (cannot be moved aside): the existing-block case only
+  t "setup-tls (options only): issued, electrs.conf put into the existing block's directory" \
+    bash -c "sudo electrs-nginx ${ST[*]} | grep -q 'issued a certificate for electrs.test' && [ \"\$(sudo sed -n 's/^SITE=//p' /etc/electrs/nginx.state)\" = $HSK_DIR/electrs.conf ] && ! test -e $OWN"
+  echo "(stream block in $BLOCK_FILE: the cases without it are not run here)"
+elif [ -n "$HSK" ]; then
   # nginx already has a stream block (in $HSK, including $HSK_DIR)
   t "setup-tls --stream-dir that the block does not include: refused" \
     bash -c "! sudo electrs-nginx ${ST[*]} --stream-dir /etc/nginx/elsewhere; sudo nginx -t"
@@ -189,6 +205,17 @@ s0=$(sudo openssl x509 -in /etc/electrs/tls/fullchain.pem -noout -serial)
 t "renew when not due: unchanged" bash -c "sudo electrs-nginx renew && [ \"\$(sudo openssl x509 -in /etc/electrs/tls/fullchain.pem -noout -serial)\" = '$s0' ]"
 t "renew --force reissues, still trusted" bash -c "sudo electrs-nginx renew --force && [ \"\$(sudo openssl x509 -in /etc/electrs/tls/fullchain.pem -noout -serial)\" != '$s0' ]"
 t "  and the proxy serves the new certificate" tls_ok
+# The renewal as the timer runs it: the real electrs-tls-renew.service, with its sandbox.
+s1=$(sudo openssl x509 -in /etc/electrs/tls/fullchain.pem -noout -serial)
+sudo sed -i 's/^RENEW_BEFORE=.*/RENEW_BEFORE=500/' /etc/electrs/tls/renew.env      # due now
+sudo systemctl start electrs-tls-renew.service >/dev/null 2>&1
+t "electrs-tls-renew.service renews the certificate (as the timer does)" \
+  bash -c "[ \"\$(systemctl show -P Result electrs-tls-renew.service)\" = success ] && [ \"\$(sudo openssl x509 -in /etc/electrs/tls/fullchain.pem -noout -serial)\" != '$s1' ]"
+t "  and the proxy serves the renewed certificate" tls_ok
+sudo sed -i 's/^RENEW_BEFORE=.*/RENEW_BEFORE=30/' /etc/electrs/tls/renew.env
+sudo sed -i 's#^CA_KEY=.*#CA_KEY=/tmp/elsewhere-key.pem#' /etc/electrs/tls/renew.env
+t "status warns about a CA under /tmp (the timer cannot read it)" bash -c "sudo electrs-nginx status | grep -q 'WARNING: the CA is under /tmp'"
+sudo sed -i "s#^CA_KEY=.*#CA_KEY=$CA/rootCA-key.pem#" /etc/electrs/tls/renew.env
 sudo mv "$SITE" "$T/ours"; echo "# someone else's" | sudo tee "$SITE" >/dev/null
 t "enable refuses to overwrite a foreign file" bash -c "! sudo electrs-nginx enable && grep -qx \"# someone else's\" \$SITE"
 sudo mv -f "$T/ours" "$SITE"
@@ -208,7 +235,7 @@ t "no unit state left behind" bash -c "! systemctl list-unit-files electrs.servi
 t "purge removes the proxy, its stream block and the issued certificate" bash -c "! test -e \$SITE && ! test -e /etc/nginx/modules-enabled/90-electrs-stream.conf && ! sudo test -e /etc/electrs/tls && ! sudo test -e /etc/electrs/nginx.state"
 t "nginx still valid after the purge" sudo nginx -t
 if [ "$moved_hsk" = 1 ]; then sudo mv "$T/hsk.conf" "$HSK"; moved_hsk=0; sudo systemctl reload nginx; fi
-sudo rm -rf /var/lib/electrs /srv/electrs-test /etc/systemd/system/electrs.service.d; sudo systemctl daemon-reload
+sudo rm -rf /var/lib/electrs /srv/electrs-test /etc/systemd/system/electrs.service.d /srv/electrs-test-ca; sudo systemctl daemon-reload
 
 printf '\n########## %s passed, %s failed\n' "$P" "$F"
 for f in "${FAILS[@]}"; do echo "  FAILED: $f"; done

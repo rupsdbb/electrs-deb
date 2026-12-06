@@ -22,7 +22,8 @@ echo "$@" >> "$T_DIR/calls"
 r=$(cat "$T_DIR/result")
 case $r in
   ok) a=$(dpkg --print-architecture); mkdir -p "$T_DIR/ws/state/$a"
-      printf 'LAST_REF=%s\n' "$1" > "$T_DIR/ws/state/$a/last.env"
+      v=${1#v}; [[ $v != *-* ]] || v=${v%%-*}+${v#*-}
+      printf 'LAST_REF=%s\nLAST_UPSTREAM=%s\n' "$1" "$v" > "$T_DIR/ws/state/$a/last.env"
       echo "  /out/electrs_x_$a.deb"; exit 0 ;;
   review) echo "STOPPED FOR REVIEW: tag $1 is not yet reviewed"; exit 3 ;;
   *) echo "boom"; exit 1 ;;
@@ -52,4 +53,10 @@ ok "$(sed -n 3p "$T/calls")" "v0.10.10-blake2b.11 --no-lintian" "build options a
 ok "$(W -- --accept-upstream)" 2 "--accept-upstream refused for unattended builds"
 tag v0.10.10-blake2b.12
 ok "$(W --min-age 1)" 0 "--min-age waits for a newly seen tag"; ok "$(calls)" 3 "  (no build yet)"
+# after a manual build of a branch or commit (LAST_REF is not a tag): compared as versions
+a=$(dpkg --print-architecture)
+printf 'LAST_REF=blake2b-0.11\nLAST_UPSTREAM=0.10.10+blake2b.12+git20270101.000000.abcdef0\n' > "$T/ws/state/$a/last.env"
+ok "$(W --check)" 0 "a newer snapshot build: the tag is not newer, nothing to do"
+printf 'LAST_REF=0123456789abcdef0123456789abcdef01234567\nLAST_UPSTREAM=0.10.10+blake2b.11+git20270101.000000.abcdef0\n' > "$T/ws/state/$a/last.env"
+ok "$(W --check)" 4 "an older snapshot build: the tag is newer"
 printf '\n%s passed, %s failed\n' "$P" "$F"; [ "$F" = 0 ]

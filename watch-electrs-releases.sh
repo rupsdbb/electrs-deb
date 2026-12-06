@@ -31,9 +31,9 @@
 #
 # Exit status: 0 nothing new, or the new release was built; 1 the build or the release
 # lookup failed; 3 the build stopped for review: every new tag does, until it is
-# recorded (read the release notes, then build-electrs-deb.sh <version>
-# --accept-upstream and commit upstream-reviewed/), and so does a change of the upstream
-# recipes; 4 a newer release exists (--check only).
+# recorded (read what changed: the compare link, then build-electrs-deb.sh <version>
+# --accept-upstream and commit upstream-reviewed/), and so does a change of electrs's
+# licence or option list; 4 a newer release exists (--check only).
 set -euo pipefail
 
 KIT=$(cd "$(dirname "$0")" && pwd)
@@ -90,17 +90,25 @@ LATEST=$(awk '{ print $2 }' <<<"$refs" | grep -v '\^{}$' | sed 's#^refs/tags/##'
 [ -n "$LATEST" ] || { say "no tag matching $PATTERN at $URL"; exit 1; }
 
 ARCH=$(dpkg --print-architecture)
-LAST_REF=""; [ -f "$WS/state/$ARCH/last.env" ] && LAST_REF=$(sed -n 's/^LAST_REF=//p' "$WS/state/$ARCH/last.env")
+# Compared as package versions, as build-electrs-deb.sh makes them (v0.11.1-blake2b.2 ->
+# 0.11.1+blake2b.2), so that a build of a branch or commit in between (0.11.1+blake2b.1+git...)
+# is judged correctly.
+LAST_REF=""; LAST_UPSTREAM=""
+if [ -f "$WS/state/$ARCH/last.env" ]; then
+  LAST_REF=$(sed -n 's/^LAST_REF=//p' "$WS/state/$ARCH/last.env")
+  LAST_UPSTREAM=$(sed -n 's/^LAST_UPSTREAM=//p' "$WS/state/$ARCH/last.env")
+fi
+TAG_VERSION=${LATEST#v}; [[ $TAG_VERSION != *-* ]] || TAG_VERSION=${TAG_VERSION%%-*}+${TAG_VERSION#*-}
 TRIED=""; TRIED_RESULT=""
 if [ -f "$STATE" ]; then
   TRIED=$(sed -n 's/^TRIED=//p' "$STATE"); TRIED_RESULT=$(sed -n 's/^TRIED_RESULT=//p' "$STATE")
 fi
 
-if [ -n "$LAST_REF" ] && [ "$(printf '%s\n%s\n' "$LAST_REF" "$LATEST" | sort -V | tail -1)" = "$LAST_REF" ]; then
-  echo "$LATEST is the newest tag; the workspace has built ${LAST_REF}: nothing to do"
+if [ -n "$LAST_UPSTREAM" ] && ! dpkg --compare-versions "$TAG_VERSION" gt "$LAST_UPSTREAM"; then
+  echo "$LATEST ($TAG_VERSION) is the newest tag; the workspace has built $LAST_UPSTREAM (${LAST_REF:-?}): nothing to do"
   exit 0
 fi
-say "new electrs tag: $LATEST (last built: ${LAST_REF:-none})"
+say "new electrs tag: $LATEST ($TAG_VERSION; last built: ${LAST_UPSTREAM:-none}${LAST_REF:+ from $LAST_REF})"
 say "  ${URL%.git}/releases/tag/$LATEST"
 
 if [ "$CHECK" = 1 ]; then exit 4; fi
@@ -144,9 +152,9 @@ elif grep -q "^another build is running in " "$LOG"; then
   exit 0
 elif [ "$rc" = 3 ]; then
   result=needs-review
-  say "stopped for review (a new tag, or changed upstream recipes / licence):"
+  say "stopped for review (a new tag, or a changed licence or option list):"
   while IFS= read -r line; do say "  $line"; done < <(sed -n '/^STOPPED FOR REVIEW/,$p' "$LOG" | head -n 20)
-  say "After reviewing (release notes; $WS/logs/upstream-drift.diff if recipes changed), run:"
+  say "After reviewing (the compare link; $WS/logs/upstream-drift.diff if the licence or options changed), run:"
   say "  $KIT/build-electrs-deb.sh $LATEST --accept-upstream"
   say "and commit upstream-reviewed/."
   status=3

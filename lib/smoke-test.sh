@@ -28,6 +28,7 @@ rc=0
     "$B" "$T/config.toml" ) > "$T/log" 2>&1 || rc=$?
 sed 's/^/  | /' "$T/log" | tail -n 15
 [ "$rc" != 124 ] || fail "electrs neither failed nor came up within 20 s"
-grep -qiE 'connection refused|failed to connect|daemon' "$T/log" || fail "electrs did not get as far as contacting bitcoind"
+# (not just "daemon": electrs's startup line always names daemon_rpc_addr)
+grep -qE 'daemon not available|Connection refused' "$T/log" || fail "electrs did not get as far as contacting bitcoind"
 [ -f "$T/db/bitcoin/CURRENT" ] || fail "electrs did not open its index database in $T/db/bitcoin"
 echo "configuration parsed, index database opened, bitcoind contacted (none running): OK"

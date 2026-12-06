@@ -8,10 +8,11 @@ ConditionPathExists=/etc/electrs/tls/renew.env
 [Service]
 Type=oneshot
 ExecStart=/usr/sbin/electrs-nginx renew
-# Writes only the certificate and the nginx stream files; reads the CA key wherever it is
-# (also below /home, e.g. mkcert's CAROOT), and reloads nginx.
+# Writes only below /etc/electrs (the certificate, nginx.state; nginx.env only to restore it
+# after a failure) and /etc/nginx (the stream files); reads the CA key wherever it is (also
+# below /home, e.g. mkcert's CAROOT), and reloads nginx.
 ProtectSystem=strict
-ReadWritePaths=/etc/electrs/tls /etc/nginx
+ReadWritePaths=/etc/electrs /etc/nginx
 ReadWritePaths=-/var/log/nginx -/var/lib/nginx -/run/nginx.pid
 ProtectHome=read-only
 PrivateTmp=yes

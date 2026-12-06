@@ -7,7 +7,8 @@
 #   tests/publish-test.sh
 #
 # Uses the signing key REPO_KEY of config.env (run publish-electrs-deb.sh --init once first)
-# and sudo, as the publish script does. The real repository is not touched.
+# and sudo, as the publish script does. The real repository and the apt keyring of this
+# machine are not touched; a second key it needs is made in a temporary GPG home.
 set -u
 KIT=$(cd "$(dirname "$0")/.." && pwd)
 PUB=$KIT/publish-electrs-deb.sh
@@ -20,7 +21,7 @@ fail() { echo "FAIL: $*"; F=$((F + 1)); FAILS+=("$*"); }
 t() { local what=$1; shift; if "$@" >/dev/null 2>&1; then pass "$what"; else fail "$what"; fi; }
 section() { printf '\n########## %s\n' "$*"; }
 
-T=$(mktemp -d); trap 'sudo rm -rf "$T"' EXIT
+T=$(mktemp -d); trap '[ ! -d "$T/other-gnupg" ] || gpgconf --homedir "$T/other-gnupg" --kill all 2>/dev/null; sudo rm -rf "$T"' EXIT
 R=$T/repo K=$T/keyring.gpg OUT=$T/out.log
 mkdir -p "$T/debs"
 pub() { "$PUB" --repo "$R" --keyring "$K" --dist trixie "$@" > "$OUT" 2>&1; }
@@ -61,24 +62,24 @@ t "electrs.sources names the URL and keyring" bash -c "grep -qx 'URIs: file://$R
 t "an empty repository is signed" gpgv --keyring "$K" "$R/dists/trixie/InRelease"
 pub --init; rc=$?
 t "--init again (no --url) succeeds and keeps the URL" bash -c "[ $rc = 0 ] && grep -qx 'URIs: file://$R' '$R/electrs.sources'"
-gpg --batch --yes --pinentry-mode loopback --passphrase '' --quick-generate-key "other test key" ed25519 sign 1d >/dev/null 2>&1
-gpg --batch --export "other test key" > "$T/other.gpg"
+# (a throw-away key in its own GPG home: the user's keyring is not touched)
+OG=$T/other-gnupg; mkdir -m 0700 "$OG"
+GNUPGHOME=$OG gpg --batch --yes --pinentry-mode loopback --passphrase '' --quick-generate-key "other test key" ed25519 sign 1d >/dev/null 2>&1
+GNUPGHOME=$OG gpg --batch --export "other test key" > "$T/other.gpg"
 "$PUB" --repo "$R" --keyring "$T/other.gpg" --dist trixie --init > "$OUT" 2>&1; rc=$?
 t "--init refuses a keyring holding another key" bash -c "[ $rc != 0 ] && grep -q 'does not contain' '$OUT'"
-fpr=$(gpg --batch --with-colons --list-secret-keys "other test key" | awk -F: '/^fpr/{print $10; exit}')
-gpg --batch --yes --delete-secret-and-public-key "$fpr" >/dev/null 2>&1
 
 section "2. Publishing amd64 and arm64"
 B1=$(fake electrs 1.0-1 amd64); F1=$(fake electrs 1.0-1 arm64)
 pub "$B1" "$F1"; rc=$?
 t "publish electrs 1.0-1 amd64 + arm64" [ "$rc" = 0 ]
-t "pool holds both" bash -c "[ -f '$R/pool/main/v/electrs_1.0-1_amd64.deb' ] && [ -f '$R/pool/main/v/electrs_1.0-1_arm64.deb' ]"
+t "pool holds both" bash -c "[ -f '$R/pool/main/e/electrs_1.0-1_amd64.deb' ] && [ -f '$R/pool/main/e/electrs_1.0-1_arm64.deb' ]"
 t "InRelease verifies" gpgv --keyring "$K" "$R/dists/trixie/InRelease"
 t "Release.gpg verifies" gpgv --keyring "$K" "$R/dists/trixie/Release.gpg" "$R/dists/trixie/Release"
 t "Release has Acquire-By-Hash" grep -qx 'Acquire-By-Hash: yes' "$R/dists/trixie/Release"
 t "by-hash copy of Packages" bash -c "[ -f '$R/dists/trixie/main/binary-amd64/by-hash/SHA256/'\$(sha256sum '$R/dists/trixie/main/binary-amd64/Packages' | cut -d' ' -f1) ]"
 t "arm64 index lists the arm64 package" grep -qx 'Architecture: arm64' "$R/dists/trixie/main/binary-arm64/Packages"
-t "pool files are root-owned 0644" bash -c "[ \"\$(stat -c '%U %a' '$R/pool/main/v/electrs_1.0-1_amd64.deb')\" = 'root 644' ]"
+t "pool files are root-owned 0644" bash -c "[ \"\$(stat -c '%U %a' '$R/pool/main/e/electrs_1.0-1_amd64.deb')\" = 'root 644' ]"
 m=$(apt_read electrs)
 t "apt accepts the signed repository and sees the package" bash -c "echo '$m' | grep -qE '^ *electrs +\| +1.0-1 '"
 pub "$B1" "$F1"; rc=$?
@@ -113,20 +114,20 @@ exec 7<&-
 
 section "4. Overrides"
 pub --replace "$C"; rc=$?
-t "--replace replaces a file under the same name" bash -c "[ $rc = 0 ] && cmp -s '$C' '$R/pool/main/v/electrs_1.0-1_amd64.deb'"
+t "--replace replaces a file under the same name" bash -c "[ $rc = 0 ] && cmp -s '$C' '$R/pool/main/e/electrs_1.0-1_amd64.deb'"
 U=$(fake electrs 1.0-2 arm64); rm "$U.sha256"; B=$(fake electrs 1.0-2 amd64)
 pub --unchecked "$U" "$B"; rc=$?
 t "--unchecked publishes a package without .sha256 (and warns)" bash -c "[ $rc = 0 ] && grep -q 'publishing it unchecked' '$OUT'"
-sudo touch "$R/dists/trixie/Release.new" "$R/pool/main/v/stale.deb.new"
+sudo touch "$R/dists/trixie/Release.new" "$R/pool/main/e/stale.deb.new"
 pub; rc=$?
-t "leftovers of an interrupted publish are removed" bash -c "[ $rc = 0 ] && [ ! -e '$R/dists/trixie/Release.new' ] && [ ! -e '$R/pool/main/v/stale.deb.new' ]"
+t "leftovers of an interrupted publish are removed" bash -c "[ $rc = 0 ] && [ ! -e '$R/dists/trixie/Release.new' ] && [ ! -e '$R/pool/main/e/stale.deb.new' ]"
 
 section "5. Pruning"
 for v in 1.1-1 1.2-1 1.3-1; do pub --prune-pool 2 "$(fake electrs $v amd64)" "$(fake electrs $v arm64)" || fail "publish $v"; done
 n=$(find "$R/pool" -name 'electrs_*_amd64.deb' | wc -l); nf=$(find "$R/pool" -name 'electrs_*_arm64.deb' | wc -l)
 t "--prune-pool 2 keeps two amd64 versions ($n)" [ "$n" = 2 ]
 t "and two arm64 versions ($nf)" [ "$nf" = 2 ]
-t "the newest two (1.3-1, 1.2-1)" bash -c "ls '$R/pool/main/v/' | grep -q 'electrs_1.3-1_amd64.deb' && ls '$R/pool/main/v/' | grep -q 'electrs_1.2-1_amd64.deb'"
+t "the newest two (1.3-1, 1.2-1)" bash -c "ls '$R/pool/main/e/' | grep -q 'electrs_1.3-1_amd64.deb' && ls '$R/pool/main/e/' | grep -q 'electrs_1.2-1_amd64.deb'"
 t "indexes list only what is in the pool" bash -c "[ \$(grep -c '^Package: electrs$' '$R/dists/trixie/main/binary-amd64/Packages') = 2 ]"
 t "by-hash keeps at most 6 files" bash -c "[ \$(ls '$R/dists/trixie/main/binary-amd64/by-hash/SHA256' | wc -l) -le 6 ]"
 m=$(apt_read electrs)

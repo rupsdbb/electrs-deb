@@ -10,7 +10,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 ExecStart=%h/electrs-deb/watch-electrs-releases.sh
-# A first build takes 10-40 minutes (RocksDB).
+# A build takes 5-15 minutes.
 TimeoutStartSec=infinity
 Nice=10
 IOSchedulingClass=idle

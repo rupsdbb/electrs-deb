@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: electrs
-Upstream-Contact: rupsdbb (rs-electrum-server); Jason Sopko <jason@sopko.net> (BLAKE2b
+Upstream-Contact: rupsdbb (rupsdbb/electrs fork); Jason Sopko <jason@sopko.net> (BLAKE2b
  support); Roman Zeyde (electrs)
 Source: @HOMEPAGE@
 Comment: Built from @SOURCE_URL@ @SOURCE_REF@, commit @COMMIT@,
@@ -9,10 +9,14 @@ Comment: Built from @SOURCE_URL@ @SOURCE_REF@, commit @COMMIT@,
  Debian's librocksdb (@ROCKSDB_VERSION@) dynamically.
 
 Files: usr/bin/electrs usr/share/doc/electrs/config_specification.toml.gz
+ usr/share/man/man1/electrs.1.gz
 Copyright: 2018-2026 Roman Zeyde and the electrs contributors; 2026 Jason Sopko; 2026 rupsdbb
 License: MIT
+Comment: electrs.1.gz is generated from electrs --help.
 
-Files: usr/lib/systemd/* usr/share/electrs/* usr/share/doc/electrs/README.Debian
+Files: usr/sbin/electrs-nginx usr/share/man/man8/electrs-nginx.8.gz usr/lib/systemd/*
+ usr/share/electrs/* usr/share/doc/electrs/README.Debian
+ usr/share/doc/electrs/third-party-licenses.tsv usr/share/lintian/overrides/electrs
 Copyright: @COPYRIGHT_YEARS@ @MAINTAINER@
 License: GPL-3.0-or-later
 

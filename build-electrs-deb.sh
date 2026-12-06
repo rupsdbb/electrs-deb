@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Build a native Debian package of electrs from rs-electrum-server (romanz/electrs with
+# Build a native Debian package of electrs from the rupsdbb/electrs fork (romanz/electrs with
 # Jason Sopko's Bitcoin Knots BLAKE2b support).
 #
 #   build-electrs-deb.sh [REF] [options]
@@ -30,7 +30,7 @@
 #   --prune N         afterwards keep only the N newest commits in the workspace
 #
 # Version: Cargo.toml's version, plus the tag's suffix for a tag v<version>-<suffix>
-# (v0.10.10-blake2b.4 -> 0.10.10+blake2b.4); other commits get +git<UTC date>.<commit>
+# (v0.11.1-blake2b.1 -> 0.11.1+blake2b.1); other commits get +git<UTC date>.<commit>
 # appended to the newest tag reachable from them. Debian revision: 1 for a new upstream
 # version; the previous one again if nothing that goes into the package changed; previous+1
 # if the same commit is rebuilt with different inputs (packaging, kit or toolchain).
@@ -193,7 +193,8 @@ fi
 [ "$(git -C "$SRC" rev-parse HEAD)" = "$COMMIT" ] || die "checkout $SRC is not at $COMMIT"
 touch "$SRC"
 if [ "$IS_TAG" = 1 ]; then
-  [ "$(git -C "$SRC" rev-parse "refs/tags/$REF")" = "$TAG_OBJ" ] || retry 3 git -C "$SRC" fetch -q -f origin "refs/tags/$REF:refs/tags/$REF"
+  [ "$(git -C "$SRC" rev-parse "refs/tags/$REF")" = "$TAG_OBJ" ] || retry 3 git -C "$SRC" fetch -q -f origin "refs/tags/$REF:refs/tags/$REF" \
+    || die "cannot fetch tag $REF from $SOURCE_URL"
   [ "$(git -C "$SRC" cat-file -t "refs/tags/$REF")" = tag ] || die "$REF is a lightweight tag: it cannot carry a signature"
   out=$(git -C "$SRC" verify-tag --raw "refs/tags/$REF" 2>&1) || { echo "$out"; die "tag $REF has no valid signature by $SIGNING_KEY"; }
   grep -q "VALIDSIG $SIGNING_KEY " <<<"$out" || { echo "$out"; die "tag $REF is not signed by $SIGNING_KEY"; }
@@ -206,11 +207,11 @@ fi
 
 CARGO_VERSION=$(sed -n '/^\[package\]/,/^\[/ s/^version *= *"\(.*\)"/\1/p' "$SRC/Cargo.toml" | head -1)
 [[ $CARGO_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Cargo.toml has an unusable version '$CARGO_VERSION'"
-deb_of_tag() {  # v0.10.10-blake2b.4 -> 0.10.10+blake2b.4
+deb_of_tag() {  # v0.11.1-blake2b.1 -> 0.11.1+blake2b.1; v0.11.1 -> 0.11.1
   local t=${1#v}
-  [[ $t == "$CARGO_VERSION"* ]] || return 1
-  t=${t#"$CARGO_VERSION"}; t=${t#-}
-  echo "$CARGO_VERSION${t:++$t}"
+  if [ "$t" = "$CARGO_VERSION" ]; then echo "$CARGO_VERSION"; return 0; fi
+  [[ $t == "$CARGO_VERSION"-?* ]] || return 1    # v0.11.10-x must not match 0.11.1
+  echo "$CARGO_VERSION+${t#"$CARGO_VERSION"-}"
 }
 SUBJECT=$(git -C "$SRC" log -1 --format=%s)
 if [ "$IS_TAG" = 1 ]; then
@@ -298,9 +299,15 @@ else
 fi
 file -b "$BLD/electrs" | grep -q "ELF 64-bit.*$( [ "$DEB_ARCH" = amd64 ] && echo x86-64 || echo aarch64 )" || die "electrs is not a $DEB_ARCH binary"
 
+# Library dependencies of the binary (they go into Depends, so they count as an input below).
+TD=$(mktemp -d); mkdir "$TD/debian"; printf 'Source: electrs\n\nPackage: electrs\nArchitecture: %s\n' "$DEB_ARCH" > "$TD/debian/control"
+SHLIBS=$(cd "$TD" && dpkg-shlibdeps -O "$BLD/electrs" 2>"$WS/logs/shlibdeps.log" | sed -n 's/^shlibs:Depends=//p')
+rm -rf "$TD"
+[ -n "$SHLIBS" ] || die "dpkg-shlibdeps produced no dependencies (see $WS/logs/shlibdeps.log)"
+
 # ----------------------------------------------------------------------------- revision & changelog
 step "Version and changelog"
-FPR=$( { echo "$COMMIT $DEB_ARCH $DIST $RUST_VERSION $SIGNING_KEY"; sha256sum < "$BLD/electrs";
+FPR=$( { echo "$COMMIT $DEB_ARCH $DIST $RUST_VERSION $SIGNING_KEY"; echo "librocksdb-dev ${ROCKSDB_VERSION:-}"; echo "depends $SHLIBS"; sha256sum < "$BLD/electrs";
          printf '%s\n' "MAINTAINER=$MAINTAINER" "COPYRIGHT_YEARS=${COPYRIGHT_YEARS:-}" "SOURCE_URL=$SOURCE_URL" "REF=$REF"
          grep -v '^[[:space:]]*#' "$KIT/build-electrs-deb.sh"
          cd "$KIT" && find packaging lib/smoke-test.sh -type f -print0 | sort -z | xargs -0 sha256sum; } | sha256sum | cut -c1-16)
@@ -347,6 +354,8 @@ long=$(sed -n '1,/^ -- /p' "$CHANGELOG" | awk '!/^ -- / && length > 80 { print N
 [ -z "$long" ] || die "changelog lines longer than 80 characters (Lintian rejects them):
 $long"
 sed -n '1,/^ -- /p' "$CHANGELOG"
+# Every timestamp in the package (man pages included) comes from this changelog entry.
+SOURCE_DATE_EPOCH=$(dpkg-parsechangelog -l "$CHANGELOG" -S Timestamp); export SOURCE_DATE_EPOCH
 
 subst() {  # template -> stdout, failing on unresolved @PLACEHOLDERS@
   python3 -I - "$1" <<'PYEOF'
@@ -394,20 +403,20 @@ install -m 0644 "$KIT/packaging/doc/lintian-overrides" "$ST/usr/share/lintian/ov
 install -d -m 0755 "$ST/usr/share/man/man1" "$ST/usr/share/man/man8" "$TMPDIR/h2m"
 printf '#!/bin/sh\nexec %s --skip-default-conf-files "$@"\n' "$ST/usr/bin/electrs" > "$TMPDIR/h2m/electrs"
 chmod 0755 "$TMPDIR/h2m/electrs"
-help2man --no-info --version-string="$CARGO_VERSION" -n "Electrum server in Rust (rs-electrum-server, Bitcoin Knots BLAKE2b)" \
+help2man --no-info --version-string="$CARGO_VERSION" -n "Electrum server in Rust (Bitcoin Knots BLAKE2b fork)" \
     "$TMPDIR/h2m/electrs" | gzip -9n > "$ST/usr/share/man/man1/electrs.1.gz" || die "help2man failed for electrs"
 help2man --no-info --no-discard-stderr --version-string="$DEB_VERSION" -s 8 -n "manage the nginx TLS proxy and certificate of electrs" \
     "$ST/usr/sbin/electrs-nginx" | gzip -9n > "$ST/usr/share/man/man8/electrs-nginx.8.gz" || die "help2man failed for electrs-nginx"
 rm -rf "$TMPDIR/h2m"
 zcat "$ST/usr/share/man/man1/electrs.1.gz" | grep -q 'electrum\\-rpc\\-addr' || die "manual page of electrs lacks its options"
 zcat "$ST/usr/share/man/man8/electrs-nginx.8.gz" | grep -qF 'setup\-tls' || die "manual page of electrs-nginx lacks setup-tls"
+want_month=$(LC_ALL=C date -u -d "@$SOURCE_DATE_EPOCH" '+%B %Y')
+for m in "$ST"/usr/share/man/man*/*.gz; do
+  zcat "$m" | grep -q "^\.TH .*\"$want_month\"" || die "${m##*/} is not dated $want_month (the changelog entry)"
+done
 find "$ST" -type d -exec chmod 0755 {} +
 find "$ST" -type f ! -path "$ST/usr/bin/*" ! -path "$ST/usr/sbin/*" ! -path "$ST/DEBIAN/*" -exec chmod 0644 {} +
 
-TD=$(mktemp -d); mkdir "$TD/debian"; printf 'Source: electrs\n\nPackage: electrs\nArchitecture: %s\n' "$DEB_ARCH" > "$TD/debian/control"
-SHLIBS=$(cd "$TD" && dpkg-shlibdeps -O "$ST/usr/bin/electrs" 2>"$WS/logs/shlibdeps.log" | sed -n 's/^shlibs:Depends=//p')
-rm -rf "$TD"
-[ -n "$SHLIBS" ] || die "dpkg-shlibdeps produced no dependencies (see $WS/logs/shlibdeps.log)"
 export TPL_SHLIBS=$SHLIBS TPL_INSTALLED_SIZE
 TPL_INSTALLED_SIZE=$(find "$ST" -path "$ST/DEBIAN" -prune -o \( -type f -printf '%s\n' -o -printf '1\n' \) | awk '{ s += int(($1 + 1023) / 1024) } END { print s }')
 subst "$KIT/packaging/control.in" > "$ST/DEBIAN/control"
@@ -425,7 +434,6 @@ bash "$KIT/lib/smoke-test.sh" "$ST" "$CARGO_VERSION" || die "smoke test failed"
 step "Building the package"
 INC=$WS/out/.incoming
 rm -rf "$INC"; mkdir -p "$INC"
-SOURCE_DATE_EPOCH=$(dpkg-parsechangelog -l "$CHANGELOG" -S Timestamp); export SOURCE_DATE_EPOCH
 DEB=electrs_${DEB_VERSION}_$DEB_ARCH.deb
 find "$ST" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 dpkg-deb --root-owner-group -Zxz --build "$ST" "$INC/$DEB" >/dev/null
@@ -435,7 +443,8 @@ dpkg-deb --fsys-tarfile "$INC/$DEB" >/dev/null || die "$DEB does not read back c
   echo "binary_sha256 $(sha256sum < "$BLD/electrs" | cut -d' ' -f1)"; echo "built $(date -R) on $DIST"; } > "$INC/$DEB.buildinfo"
 if [ "$LINTIAN" = 1 ]; then
   step "Lintian"
-  rc=0; lintian --tag-display-limit 0 "$INC/$DEB" > "$INC/$DEB.lintian" 2>&1 || rc=$?
+  # Info and pedantic tags are reported too; errors and warnings stop the build.
+  rc=0; lintian -I --pedantic --tag-display-limit 0 "$INC/$DEB" > "$INC/$DEB.lintian" 2>&1 || rc=$?
   if [ "$rc" -gt 1 ] && ! grep -qE '^[EWIPXCO]: ' "$INC/$DEB.lintian"; then
     tail -5 "$INC/$DEB.lintian"; die "Lintian did not run (exit $rc); the package stays in $INC"
   fi
@@ -444,7 +453,8 @@ if [ "$LINTIAN" = 1 ]; then
     cp "$INC/$DEB.lintian" "$WS/out/"; rm -rf "$INC"
     die "Lintian reported errors/warnings (see $WS/out/$DEB.lintian); package removed, state not updated"
   fi
-  echo "Lintian: clean"
+  if grep -qE '^[IP]: ' "$INC/$DEB.lintian"; then echo "Lintian: no errors or warnings; info/pedantic:"; grep -E '^[IP]: ' "$INC/$DEB.lintian"
+  else echo "Lintian: clean (-I --pedantic)"; fi
 fi
 (cd "$INC" && sha256sum "$DEB") > "$INC/$DEB.sha256"
 mv -f "$INC/$DEB".* "$INC/$DEB" "$WS/out/"

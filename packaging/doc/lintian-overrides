@@ -1,2 +1,6 @@
 # Rust code does not use the C library's _FORTIFY_SOURCE functions.
 electrs: hardening-no-fortify-functions [usr/bin/electrs]
+# Private package, not uploaded to Debian: no ITP bug to close. Lintian raises this for the
+# first revision of a version (-1) only; for later revisions it reports the override as unused
+# (info level, which does not stop the build).
+electrs: initial-upload-closes-no-bugs

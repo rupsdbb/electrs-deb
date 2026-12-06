@@ -10,7 +10,7 @@ Maintainer: @MAINTAINER@
 Homepage: @HOMEPAGE@
 Description: Electrum server in Rust, Bitcoin Knots BLAKE2b fork
  electrs @ELECTRS_VERSION@, an efficient Electrum protocol server that indexes
- the block chain of a local full node. Built from rs-electrum-server
+ the block chain of a local full node. Built from the rupsdbb/electrs fork
  (romanz/electrs with Jason Sopko's support for Bitcoin Knots' BLAKE2b
  header v2 blocks): @SOURCE_DESC@,
  signed by @SIGNING_KEY@.

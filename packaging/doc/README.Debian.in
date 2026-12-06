@@ -11,13 +11,20 @@ Settings
 /etc/electrs/config.toml is written once on first installation and never touched by
 upgrades (it is not a conffile). The service reads only that file. Check at least:
 
-  cookie_file   the node's .cookie (the electrs user must be able to read it: add it to the
-                node's group, e.g. "adduser electrs bitcoin", and set rpccookieperms=group in
-                bitcoin.conf), or auth = "user:password" for an rpcauth user
+  cookie_file   the node's .cookie, or auth = "user:password" for an rpcauth user instead
   db_dir        where the index goes (about 50 GB on mainnet)
+
+The electrs user must be able to read the cookie: add it to the node's group (e.g.
+"adduser electrs bitcoin"), set rpccookieperms=group in bitcoin.conf, and make the node's data
+directory (the one holding .cookie) mode 0750: bitcoind creates a missing directory 0700.
 
 then: systemctl restart electrs; journalctl -fu electrs. The first indexing of mainnet
 takes hours; wallets are served once it reaches the tip. The node must not be pruned.
+Until the node is reachable the service retries every 30 s and stops after 10 tries
+("systemctl reset-failed electrs", then start it again).
+
+electrs reads /etc/electrs/config.toml even for --version and --help; as a user who cannot
+read it, add --skip-default-conf-files.
 
 Index elsewhere
 ---------------
@@ -42,7 +49,8 @@ electrs-nginx writes an nginx "stream" server (TLS on port 50002 -> electrs) fro
 
 issues a certificate for that name from your own CA (mkcert's or any other) into
 /etc/electrs/tls and enables the proxy; add --timer for automatic renewal (otherwise run
-"sudo electrs-nginx renew" before it expires). Options (--name, --listen, --allow,
+"sudo electrs-nginx renew" before it expires). The renewal timer reads the CA where it was
+given, so keep it there, and not under /tmp or /var/tmp (the timer has a private /tmp). Options (--name, --listen, --allow,
 --stream-dir) are saved to nginx.env, so "sudo electrs-nginx enable" later reuses them. With a
 certificate of your own instead, set TLS_CERT and TLS_KEY in nginx.env and run
 "sudo electrs-nginx enable --name ...". Then add the CA to each wallet and connect to
@@ -57,8 +65,22 @@ electrs.conf, the next time it runs after another one appeared. A stream block t
 no directory is refused: add an include to it. "sudo electrs-nginx status" shows where things
 are; "disable" removes only what it wrote. See electrs-nginx(8).
 
+Upgrades
+--------
+An upgrade restarts electrs if it is enabled and re-renders an enabled TLS proxy;
+config.toml and nginx.env are never changed. Before going back to an older version across
+an electrs release, check its release notes for index format changes (electrs 0.10 cannot
+read the index of 0.11); after such a step back, delete the index and let electrs rebuild it.
+
 Removal
 -------
-"apt purge electrs" removes /etc/electrs/config.toml and nginx.env, the certificate that
-setup-tls issued and the nginx stream files electrs-nginx wrote; the index and the electrs
-user stay.
+Run "sudo electrs-nginx disable" first if the TLS proxy is enabled: "apt remove" takes
+electrs-nginx away but would leave the nginx file it wrote active.
+
+  apt remove electrs   stops and removes the program; settings, certificate and index stay
+  apt purge electrs    also removes config.toml, nginx.env, nginx.state, the certificate that
+                       setup-tls issued and the nginx files electrs-nginx wrote
+
+Purge keeps the index (/var/lib/electrs or db_dir), the electrs user and group ("deluser
+--system electrs" removes both), drop-ins in /etc/systemd/system/electrs.service.d, and the
+repository's sources file and keyring.

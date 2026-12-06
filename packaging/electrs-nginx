@@ -183,6 +183,7 @@ stream_module() {  # Debian loads it through modules-enabled/50-mod-stream.conf
 apply_opts() {
     OPTS_SET=0
     while [ $# -gt 0 ]; do
+        case $1 in --name|--listen|--allow|--stream-dir) [ $# -ge 2 ] || die "$1 needs a value" ;; esac
         case $1 in
             --name) [[ ${2-} =~ ^[A-Za-z0-9.-]*$ ]] || die "bad --name '${2-}'"; set_kv "$SETTINGS" SERVER_NAME "$2" ;;
             --listen) [[ ${2-} =~ ^[][A-Za-z0-9.:,]+$ ]] || die "bad --listen '${2-}'"; set_kv "$SETTINGS" LISTEN_TLS "$2" ;;
@@ -190,7 +191,6 @@ apply_opts() {
             --stream-dir) [[ ${2-} =~ ^(/etc/nginx/[A-Za-z0-9._/-]+)?$ ]] || die "bad --stream-dir '${2-}'"; set_kv "$SETTINGS" STREAM_DIR "$2" ;;
             *) die "unknown option $1" ;;
         esac
-        [ $# -ge 2 ] || die "$1 needs a value"
         OPTS_SET=1; shift 2
     done
 }
@@ -327,13 +327,14 @@ setup_tls() {
     need_root
     local ca='' cakey='' name='' force=0 timer=0 pass=()
     while [ $# -gt 0 ]; do
+        case $1 in --ca|--ca-key|--name|--listen|--allow|--stream-dir) [ $# -ge 2 ] || die "$1 needs a value" ;; esac
         case $1 in
             --ca) ca=${2:-}; shift 2 ;;
             --ca-key) cakey=${2:-}; shift 2 ;;
             --name) name=${2:-}; shift 2 ;;
             --force) force=1; shift ;;
             --timer) timer=1; shift ;;
-            --listen|--allow|--stream-dir) [ $# -ge 2 ] || die "$1 needs a value"; pass+=("$1" "$2"); shift 2 ;;
+            --listen|--allow|--stream-dir) pass+=("$1" "$2"); shift 2 ;;
             *) die "setup-tls: unknown option $1" ;;
         esac
     done
@@ -367,6 +368,10 @@ setup_tls() {
     printf 'CA=%s\nCA_KEY=%s\nNAME=%s\nDAYS=%s\nRENEW_BEFORE=30\n' "$ca" "$cakey" "$name" "$DAYS" > "$RENEW_CONF.new"
     chmod 0600 "$RENEW_CONF.new"; mv -f "$RENEW_CONF.new" "$RENEW_CONF"
     : > "$ISSUED_MARK"
+    case "$ca $cakey" in
+        /tmp/*|*" /tmp/"*|/var/tmp/*|*" /var/tmp/"*)
+            echo "electrs-nginx: warning: the CA is under /tmp or /var/tmp: electrs-tls-renew.timer runs with a private /tmp and cannot read it; keep the CA elsewhere for automatic renewal" >&2 ;;
+    esac
     if [ "$timer" = 1 ]; then
         # (purging the package removes this enable link again: see postrm)
         systemctl enable --now electrs-tls-renew.timer >/dev/null 2>&1 \
@@ -398,7 +403,7 @@ renew() {
     issue "$name" "$ca" "$cakey"
     if ! ELECTRS_NGINX_QUIET=$QUIET "$0" enable; then
         restore_prev
-        die "the proxy rejected the renewed certificate; the previous one is restored"
+        die "enabling the proxy with the renewed certificate failed (see above); the previous certificate is restored"
     fi
     rm -f "$TLS_DIR/.prev-cert" "$TLS_DIR/.prev-key"
     say "renewed the certificate for $name (until $(openssl x509 -in "$DEF_CERT" -noout -enddate | cut -d= -f2))"
@@ -424,6 +429,10 @@ status() {
         if timer_on; then echo "renewal: automatic (electrs-tls-renew.timer), from $(get "$RENEW_CONF" CA)"
         else echo "renewal: manual (timer off; run electrs-nginx renew before expiry), from $(get "$RENEW_CONF" CA)"; fi
         [ -r "$cakey" ] || echo "WARNING: the CA key $cakey is not readable: the certificate will not be renewed (run setup-tls again with its new place)"
+        case "$(get "$RENEW_CONF" CA) $cakey" in
+            /tmp/*|*" /tmp/"*|/var/tmp/*|*" /var/tmp/"*)
+                echo "WARNING: the CA is under /tmp or /var/tmp: electrs-tls-renew.timer (private /tmp) cannot read it; run setup-tls again with the CA elsewhere" ;;
+        esac
     else
         echo "renewal: none (certificate not issued by setup-tls)"
     fi

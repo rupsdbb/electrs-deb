@@ -1,7 +1,7 @@
 # electrs-deb
 
 Build and publish a native Debian package of [electrs](https://github.com/romanz/electrs)
-from [rupsdbb/rs-electrum-server](https://github.com/rupsdbb/rs-electrum-server): romanz/electrs
+from [rupsdbb/electrs](https://github.com/rupsdbb/electrs) (branch `blake2b-0.11`): romanz/electrs
 0.11 with Jason Sopko's support for Bitcoin Knots' BLAKE2b chain (164-byte header v2 blocks,
 from [jasonsopko/electrs](https://github.com/jasonsopko/electrs)), for your own APT repository.
 Built from source with Debian's own Rust and RocksDB; every build verifies the release
@@ -41,7 +41,7 @@ Other machines use the repository over HTTP: see "Clients on other machines" bel
 | `MAINTAINER` | name and address in the package's control file, changelog and copyright file (required) |
 | `DIST` | Debian release named in the changelog and indexed by the repository; empty: the build machine's |
 | `COPYRIGHT_YEARS` | year(s) for the packaging files' copyright |
-| `SOURCE_URL` | the electrs source repository (rs-electrum-server) |
+| `SOURCE_URL` | the electrs source repository (`https://github.com/rupsdbb/electrs.git`) |
 | `TAG_PATTERN` | release tags to consider (`v*-blake2b.*`); the newest is built when no `REF` is given |
 | `SIGNING_KEY` | fingerprint every built tag or commit must be signed with |
 | `WORKSPACE` | build workspace (default `~/electrs-deb-build`; `ELECTRS_DEB_WORKSPACE` or `--workspace` override it) |
@@ -71,11 +71,15 @@ recorded tag that now points to another commit (re-tagged) is refused outright, 
 
 **Checks before packaging:** binary for this architecture and linked to Debian's
 `librocksdb`; `dpkg-shlibdeps` dependencies; `electrs-nginx` syntax;
-manual pages `electrs(1)` and `electrs-nginx(8)` generated (help2man) and complete; `md5sums`;
+manual pages `electrs(1)` and `electrs-nginx(8)` generated (help2man), complete and dated from
+the changelog entry; `md5sums`;
 smoke test (libraries resolve, `--version` matches, the package's default config parses,
 electrs creates its RocksDB index and then stops at the missing bitcoind — in a network
-namespace); Lintian (`-I --pedantic` clean; one override, `hardening-no-fortify-functions`:
-Rust does not use the C library's fortified functions). `systemd-analyze verify` of the unit
+namespace); Lintian with `-I --pedantic` (errors and warnings stop the build; info and
+pedantic tags are shown). Two overrides: `hardening-no-fortify-functions` (Rust does not use the
+C library's fortified functions) and `initial-upload-closes-no-bugs` (a private package closes
+no Debian bug; Lintian raises it for revision 1 only and reports the override as unused, at
+info level, for later revisions). `systemd-analyze verify` of the unit
 is run and its output shown, but does not stop the build.
 
 **Output:** `out/electrs_<version>-<rev>_<arch>.deb` with `.sha256` (written only after every
@@ -213,7 +217,8 @@ sudo electrs-nginx status            # enable / disable / renew; settings kept i
 
 The name, listen address, allowed networks and stream directory are set with options and saved
 in `nginx.env`; `--timer` enables automatic renewal (otherwise `sudo electrs-nginx renew`
-before expiry). Two settings are edited in `nginx.env` itself, followed by
+before expiry; the timer needs the CA and its key to stay readable where they are, and not
+under `/tmp` or `/var/tmp`, which it cannot see). Two settings are edited in `nginx.env` itself, followed by
 `sudo electrs-nginx enable`: `TLS_CERT`/`TLS_KEY` to use a certificate of your own instead of
 one from `setup-tls`, and `TIMEOUT` (idle connections, default `10m`). nginx allows one
 `stream {}` block, and `electrs-nginx` deals with that itself: it puts `electrs.conf` into the
@@ -248,11 +253,13 @@ sudo apt update                                  # the repository is gone for th
 - `tests/knots-regtest.sh <electrs> <bitcoind> [bitcoin-cli]`: electrs against a Bitcoin Knots regtest node
   across the BLAKE2b fork: v2 headers served byte for byte, a payment in a v2 block, restart,
   reorg (as the calling user, in a scratch directory).
-- `tests/publish-test.sh`: the publish script against a throw-away repository (sudo; needs
-  `REPO_KEY`).
+- `tests/publish-test.sh`: the publish script against a throw-away repository and apt keyring
+  (sudo; signs with `REPO_KEY`, so run `publish-electrs-deb.sh --init` first; the second key it
+  needs is made in a temporary GPG home).
 - `tests/package-test.sh <deb> [bitcoind]`: install, service, sandbox, config, upgrade, the
-  nginx TLS proxy (an existing stream block, none, and one appearing later; certificates,
-  renewal, a wallet request over TLS),
+  nginx TLS proxy (an existing stream block, none, and one appearing later — a block in
+  `nginx.conf` itself cannot be moved aside, so then only the first case runs; certificates,
+  renewal by hand and through `electrs-tls-renew.service`, a wallet request over TLS),
   remove and purge; with a Knots `bitcoind` binary also a regtest node that electrs indexes and serves.
   **Test machine only.**
 

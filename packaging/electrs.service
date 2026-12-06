@@ -1,6 +1,6 @@
 [Unit]
-Description=electrs (Electrum server, rs-electrum-server: Bitcoin Knots BLAKE2b)
-Documentation=https://github.com/rupsdbb/rs-electrum-server
+Description=electrs (Electrum server, Bitcoin Knots BLAKE2b fork)
+Documentation=https://github.com/rupsdbb/electrs
 After=network-online.target bitcoind.service
 Wants=network-online.target
 # A persistent failure (no node yet, wrong cookie path) stops after 10 attempts in 30 minutes
