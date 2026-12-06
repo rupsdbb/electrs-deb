@@ -1,0 +1,17 @@
+# Written by electrs-nginx (electrs package) from /usr/share/electrs/nginx-stream.conf.in
+# and /etc/electrs/nginx.env. Changes here are overwritten: edit nginx.env, then run
+#   electrs-nginx enable
+# (an nginx "stream" server: TLS for wallets, plain TCP to electrs)
+
+server {
+%LISTEN_TLS%
+    ssl_certificate %TLS_CERT%;
+    ssl_certificate_key %TLS_KEY%;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:electrs_tls:1m;
+    ssl_session_timeout 1h;
+%ALLOW%
+    proxy_pass %UPSTREAM%;
+    proxy_connect_timeout 5s;
+    proxy_timeout %TIMEOUT%;
+}

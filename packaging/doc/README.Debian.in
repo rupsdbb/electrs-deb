@@ -30,12 +30,35 @@ The unit's filesystem is read-only except /var/lib/electrs. For another db_dir:
       [Service]
       ReadWritePaths=/data/electrs
 
-Wallets on other machines
--------------------------
-electrs speaks plain TCP. Keep electrum_rpc_addr on 127.0.0.1 and let a TLS proxy (nginx
-"stream" with ssl, stunnel) listen on the LAN, e.g. 50002 -> 127.0.0.1:50001. Wallets that
-check headers themselves need to understand the 164-byte v2 headers of the BLAKE2b chain.
+Wallets on other machines: electrs-nginx
+----------------------------------------
+electrs speaks plain TCP. Keep electrum_rpc_addr on 127.0.0.1 and let nginx add TLS:
+electrs-nginx writes an nginx "stream" server (TLS on port 50002 -> electrs) from
+/etc/electrs/nginx.env, written once on first installation and never changed by upgrades.
+
+  apt install nginx libnginx-mod-stream openssl
+  sudo electrs-nginx setup-tls --name electrs.example.lan --listen 192.168.1.2:50002 \
+      --ca ~/.local/share/mkcert/rootCA.pem --ca-key ~/.local/share/mkcert/rootCA-key.pem
+
+issues a certificate for that name from your own CA (mkcert's or any other) into
+/etc/electrs/tls and enables the proxy; add --timer for automatic renewal (otherwise run
+"sudo electrs-nginx renew" before it expires). Options (--name, --listen, --allow,
+--stream-dir) are saved to nginx.env, so "sudo electrs-nginx enable" later reuses them. With a
+certificate of your own instead, set TLS_CERT and TLS_KEY in nginx.env and run
+"sudo electrs-nginx enable --name ...". Then add the CA to each wallet and connect to
+ssl://electrs.example.lan:50002. Open the port in the firewall only for your LAN, or use
+--allow 192.168.1.0/24.
+
+nginx allows a single stream { } block. electrs-nginx finds it by itself: if your nginx
+configuration has one that includes a directory (include DIR/*.conf;), electrs.conf goes
+there; if not, electrs-nginx keeps its own block (/etc/nginx/modules-enabled/
+90-electrs-stream.conf, including /etc/nginx/streams-enabled) and gives it up, moving
+electrs.conf, the next time it runs after another one appeared. A stream block that includes
+no directory is refused: add an include to it. "sudo electrs-nginx status" shows where things
+are; "disable" removes only what it wrote. See electrs-nginx(8).
 
 Removal
 -------
-"apt purge electrs" removes /etc/electrs/config.toml; the index and the electrs user stay.
+"apt purge electrs" removes /etc/electrs/config.toml and nginx.env, the certificate that
+setup-tls issued and the nginx stream files electrs-nginx wrote; the index and the electrs
+user stay.

@@ -78,7 +78,7 @@ if [ -z "${DIST:-}" ]; then DIST=$(. /etc/os-release && echo "${VERSION_CODENAME
 [ -n "$DIST" ] || { echo "cannot tell the Debian release; set DIST in config.env" >&2; exit 2; }
 
 NEED=(git curl ca-certificates gnupg cargo rustc clang libclang-dev cmake build-essential pkg-config librocksdb-dev
-      binutils file python3 dpkg-dev lintian util-linux iproute2)
+      binutils file python3 dpkg-dev lintian util-linux iproute2 help2man)
 # --check resolves and verifies the source only: no compilers needed.
 [ "$CHECK_ONLY" = 0 ] || NEED=(git curl ca-certificates gnupg python3 dpkg-dev util-linux)
 missing_packages() {
@@ -373,6 +373,12 @@ rm -rf "$ST"; mkdir -p "$ST/DEBIAN"
 install -D -m 0755 "$BLD/electrs" "$ST/usr/bin/electrs"
 install -D -m 0644 "$KIT/packaging/electrs.service" "$ST/usr/lib/systemd/system/electrs.service"
 install -D -m 0644 "$KIT/packaging/config.toml" "$ST/usr/share/electrs/config.toml"
+# The nginx TLS proxy helper (electrs-nginx), its settings template and renewal timer.
+install -D -m 0644 "$KIT/packaging/nginx.env" "$ST/usr/share/electrs/nginx.env"
+install -D -m 0644 "$KIT/packaging/nginx-stream.conf.in" "$ST/usr/share/electrs/nginx-stream.conf.in"
+install -D -m 0755 "$KIT/packaging/electrs-nginx" "$ST/usr/sbin/electrs-nginx"
+bash -n "$ST/usr/sbin/electrs-nginx" || die "electrs-nginx has a syntax error"
+install -m 0644 "$KIT/packaging/electrs-tls-renew.service" "$KIT/packaging/electrs-tls-renew.timer" "$ST/usr/lib/systemd/system/"
 install -m 0755 "$KIT"/packaging/DEBIAN/{postinst,prerm,postrm} "$ST/DEBIAN/"
 D=$ST/usr/share/doc/electrs
 install -d -m 0755 "$D" "$ST/usr/share/lintian/overrides"
@@ -382,8 +388,21 @@ gzip -9n -c "$CHANGELOG" > "$D/changelog.Debian.gz"
 gzip -9n -c "$SRC/internal/config_specification.toml" > "$D/config_specification.toml.gz"
 install -m 0644 "$BLD/licenses.tsv" "$D/third-party-licenses.tsv"
 install -m 0644 "$KIT/packaging/doc/lintian-overrides" "$ST/usr/share/lintian/overrides/electrs"
+# Manual pages from --help/--version (help2man runs the staged programs on this machine).
+# electrs reads /etc/electrs/config.toml even for --help when it exists: a wrapper named
+# electrs skips it, so the page does not depend on the build machine.
+install -d -m 0755 "$ST/usr/share/man/man1" "$ST/usr/share/man/man8" "$TMPDIR/h2m"
+printf '#!/bin/sh\nexec %s --skip-default-conf-files "$@"\n' "$ST/usr/bin/electrs" > "$TMPDIR/h2m/electrs"
+chmod 0755 "$TMPDIR/h2m/electrs"
+help2man --no-info --version-string="$CARGO_VERSION" -n "Electrum server in Rust (rs-electrum-server, Bitcoin Knots BLAKE2b)" \
+    "$TMPDIR/h2m/electrs" | gzip -9n > "$ST/usr/share/man/man1/electrs.1.gz" || die "help2man failed for electrs"
+help2man --no-info --no-discard-stderr --version-string="$DEB_VERSION" -s 8 -n "manage the nginx TLS proxy and certificate of electrs" \
+    "$ST/usr/sbin/electrs-nginx" | gzip -9n > "$ST/usr/share/man/man8/electrs-nginx.8.gz" || die "help2man failed for electrs-nginx"
+rm -rf "$TMPDIR/h2m"
+zcat "$ST/usr/share/man/man1/electrs.1.gz" | grep -q 'electrum\\-rpc\\-addr' || die "manual page of electrs lacks its options"
+zcat "$ST/usr/share/man/man8/electrs-nginx.8.gz" | grep -qF 'setup\-tls' || die "manual page of electrs-nginx lacks setup-tls"
 find "$ST" -type d -exec chmod 0755 {} +
-find "$ST" -type f ! -path "$ST/usr/bin/*" ! -path "$ST/DEBIAN/*" -exec chmod 0644 {} +
+find "$ST" -type f ! -path "$ST/usr/bin/*" ! -path "$ST/usr/sbin/*" ! -path "$ST/DEBIAN/*" -exec chmod 0644 {} +
 
 TD=$(mktemp -d); mkdir "$TD/debian"; printf 'Source: electrs\n\nPackage: electrs\nArchitecture: %s\n' "$DEB_ARCH" > "$TD/debian/control"
 SHLIBS=$(cd "$TD" && dpkg-shlibdeps -O "$ST/usr/bin/electrs" 2>"$WS/logs/shlibdeps.log" | sed -n 's/^shlibs:Depends=//p')

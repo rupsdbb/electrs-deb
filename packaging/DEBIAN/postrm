@@ -6,10 +6,36 @@ if [ -d /run/systemd/system ]; then
 fi
 case "$1" in
     remove)
-        deb-systemd-helper mask electrs.service >/dev/null || true ;;
+        deb-systemd-helper mask electrs.service >/dev/null || true
+        deb-systemd-helper mask electrs-tls-renew.timer >/dev/null || true ;;
     purge)
         deb-systemd-helper purge electrs.service >/dev/null || true
         deb-systemd-helper unmask electrs.service >/dev/null || true
+        deb-systemd-helper purge electrs-tls-renew.timer >/dev/null || true
+        deb-systemd-helper unmask electrs-tls-renew.timer >/dev/null || true
+        # setup-tls --timer enables it with systemctl (deb-systemd-helper only works under dpkg).
+        rm -f /etc/systemd/system/timers.target.wants/electrs-tls-renew.timer
+        # Certificates made by electrs-nginx setup-tls (never ones you put there yourself).
+        if [ -f /etc/electrs/tls/.issued-by-electrs-nginx ]; then
+            rm -f /etc/electrs/tls/fullchain.pem /etc/electrs/tls/privkey.pem \
+                /etc/electrs/tls/renew.env /etc/electrs/tls/.issued-by-electrs-nginx \
+                /etc/electrs/tls/.prev-cert /etc/electrs/tls/.prev-key
+            rmdir /etc/electrs/tls 2>/dev/null || true
+        fi
+        # The nginx stream files, only those electrs-nginx wrote (electrs.conf wherever it last
+        # put it, and its own stream block).
+        mark='# Written by electrs-nginx (electrs package)'
+        site=$(sed -n 's/^SITE=//p' /etc/electrs/nginx.state 2>/dev/null | tail -n 1)
+        reload=0
+        for f in "$site" /etc/nginx/modules-enabled/90-electrs-stream.conf; do
+            if [ -n "$f" ] && [ -f "$f" ] && head -n 1 "$f" | grep -qF "$mark"; then rm -f "$f"; reload=1; fi
+        done
+        rmdir /etc/nginx/streams-enabled 2>/dev/null || true
+        if [ "$reload" = 1 ] && command -v nginx >/dev/null && nginx -t >/dev/null 2>&1; then
+            invoke-rc.d nginx reload || true
+        fi
+        rm -f /etc/electrs/nginx.state
+        rm -f /etc/electrs/nginx.env
         # Settings go on purge. The index (/var/lib/electrs, or db_dir) and the
         # electrs user are never removed: delete them yourself if you mean to.
         rm -f /etc/electrs/config.toml

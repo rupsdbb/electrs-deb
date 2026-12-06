@@ -19,7 +19,7 @@ sudo apt update && sudo apt install electrs
 
 | Package | Architecture | Contents |
 |---|---|---|
-| `electrs` | amd64 / arm64 (the build machine's) | `/usr/bin/electrs` (uses Debian's `librocksdb`); `electrs.service` (user `electrs`, hardened); settings `/etc/electrs/config.toml`; index `/var/lib/electrs`; Electrum on 127.0.0.1:50001, metrics 127.0.0.1:4224 |
+| `electrs` | amd64 / arm64 (the build machine's) | `/usr/bin/electrs` (uses Debian's `librocksdb`); `electrs.service` (user `electrs`, hardened); settings `/etc/electrs/config.toml`; index `/var/lib/electrs`; Electrum on 127.0.0.1:50001, metrics 127.0.0.1:4224; `electrs-nginx` for a TLS proxy (nginx stream, port 50002) with a certificate from your CA; manual pages |
 
 ## Requirements
 
@@ -111,12 +111,32 @@ retries every 30 s and gives up after 10 tries (`systemctl reset-failed electrs`
 only: put a TLS proxy in front for other machines. Details:
 `/usr/share/doc/electrs/README.Debian`. Purge removes the config, never the index.
 
+## TLS for wallets: electrs-nginx
+
+`electrs-nginx` puts nginx in front of electrs as an nginx `stream` server (TLS on 50002,
+plain TCP to `electrum_rpc_addr`), with a certificate from your own CA:
+
+```sh
+sudo apt install nginx libnginx-mod-stream openssl
+sudo electrs-nginx setup-tls --name electrs.home --listen 192.168.1.2:50002 \
+    --ca rootCA.pem --ca-key rootCA-key.pem [--allow 192.168.1.0/24] [--timer]
+sudo electrs-nginx status            # enable / disable / renew; settings kept in /etc/electrs/nginx.env
+```
+
+Everything goes through the helper's options; nothing else needs editing. nginx allows one
+`stream {}` block, and `electrs-nginx` deals with that itself: it puts `electrs.conf` into the
+directory an existing block includes, or keeps its own block
+(`/etc/nginx/modules-enabled/90-electrs-stream.conf`) when nginx has none, and hands over to
+a block that appears later. It never touches files it did not write; purge removes the ones
+it did. See `electrs-nginx(8)`.
+
 ## Tests
 
 - `tests/publish-test.sh`: the publish script against a throw-away repository (sudo; needs
   `REPO_KEY`).
-- `tests/package-test.sh <deb> [bitcoind]`: install, service, sandbox, config, upgrade, remove
-  and purge; with a Knots `bitcoind` binary also a regtest node that electrs indexes and serves.
+- `tests/package-test.sh <deb> [bitcoind]`: install, service, sandbox, config, upgrade, the
+  nginx TLS proxy (both stream-block cases, certificates, renewal, a wallet request over TLS),
+  remove and purge; with a Knots `bitcoind` binary also a regtest node that electrs indexes and serves.
   **Test machine only.**
 
 ## Licence

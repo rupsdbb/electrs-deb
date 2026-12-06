@@ -1,4 +1,2 @@
 # Rust code does not use the C library's _FORTIFY_SOURCE functions.
 electrs: hardening-no-fortify-functions [usr/bin/electrs]
-# No manual page upstream; electrs --help documents every option.
-electrs: no-manual-page [usr/bin/electrs]

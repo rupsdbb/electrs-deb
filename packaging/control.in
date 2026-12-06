@@ -5,7 +5,7 @@ Priority: optional
 Architecture: @DEB_ARCH@
 Installed-Size: @INSTALLED_SIZE@
 Depends: adduser, @SHLIBS@
-Suggests: bitcoind
+Suggests: bitcoind, nginx, libnginx-mod-stream, openssl
 Maintainer: @MAINTAINER@
 Homepage: @HOMEPAGE@
 Description: Electrum server in Rust, Bitcoin Knots BLAKE2b fork
@@ -17,4 +17,5 @@ Description: Electrum server in Rust, Bitcoin Knots BLAKE2b fork
  .
  Runs as the electrs system user in a hardened systemd unit, serving plain
  TCP on 127.0.0.1:50001 by default; settings in /etc/electrs/config.toml,
- index in /var/lib/electrs.
+ index in /var/lib/electrs. electrs-nginx sets up an nginx TLS proxy
+ (port 50002) for wallets on other machines, with a certificate from your CA.
