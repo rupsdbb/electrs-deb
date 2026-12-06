@@ -1,9 +1,4 @@
-# Rust links its crates statically (RocksDB is Debian's librocksdb, linked dynamically);
-# their licences are listed in third-party-licenses.tsv.
-electrs: embedded-library *[usr/bin/electrs]
 # Rust code does not use the C library's _FORTIFY_SOURCE functions.
 electrs: hardening-no-fortify-functions [usr/bin/electrs]
-# Private package, not uploaded to Debian; there is no ITP bug.
-electrs: initial-upload-closes-no-bugs
 # No manual page upstream; electrs --help documents every option.
 electrs: no-manual-page [usr/bin/electrs]

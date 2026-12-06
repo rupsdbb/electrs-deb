@@ -392,6 +392,8 @@ rm -rf "$TD"
 export TPL_SHLIBS=$SHLIBS TPL_INSTALLED_SIZE
 TPL_INSTALLED_SIZE=$(find "$ST" -path "$ST/DEBIAN" -prune -o \( -type f -printf '%s\n' -o -printf '1\n' \) | awk '{ s += int(($1 + 1023) / 1024) } END { print s }')
 subst "$KIT/packaging/control.in" > "$ST/DEBIAN/control"
+# md5sums of every shipped file (dpkg --verify, debsums)
+(cd "$ST" && find . -path ./DEBIAN -prune -o -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 md5sum) > "$ST/DEBIAN/md5sums"
 grep -E '^(Version|Installed-Size|Depends):' "$ST/DEBIAN/control"
 if command -v systemd-analyze >/dev/null; then
   systemd-analyze verify --root="$ST" "$ST/usr/lib/systemd/system/electrs.service" 2>&1 | grep -v -e 'electrs.service: Command /usr/bin/electrs' -e 'bitcoind.service' || true
