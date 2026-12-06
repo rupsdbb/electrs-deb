@@ -17,6 +17,8 @@ sudo cp /srv/apt/electrs/electrs.sources /etc/apt/sources.list.d/   # this machi
 sudo apt update && sudo apt install electrs
 ```
 
+Other machines use the repository over HTTP: see "Clients on other machines" below.
+
 | Package | Architecture | Contents |
 |---|---|---|
 | `electrs` | amd64 / arm64 (the build machine's) | `/usr/bin/electrs` (uses Debian's `librocksdb`); `electrs.service` (user `electrs`, hardened); settings `/etc/electrs/config.toml`; index `/var/lib/electrs`; Electrum on 127.0.0.1:50001, metrics 127.0.0.1:4224; `electrs-nginx` for a TLS proxy (nginx stream, port 50002) with a certificate from your CA; manual pages |
@@ -31,6 +33,20 @@ sudo apt update && sudo apt install electrs
   `cmake`, `librocksdb-dev`, `help2man`, `lintian`… — are installed with `apt-get`; publishing writes with `sudo install`).
 - Unprivileged user namespaces (`unshare -rn`): the smoke test runs electrs without network.
 - Network access to github.com and crates.io.
+
+## config.env
+
+| Setting | Meaning |
+|---|---|
+| `MAINTAINER` | name and address in the package's control file, changelog and copyright file (required) |
+| `DIST` | Debian release named in the changelog and indexed by the repository; empty: the build machine's |
+| `COPYRIGHT_YEARS` | year(s) for the packaging files' copyright |
+| `SOURCE_URL` | the electrs source repository (rs-electrum-server) |
+| `TAG_PATTERN` | release tags to consider (`v*-blake2b.*`); the newest is built when no `REF` is given |
+| `SIGNING_KEY` | fingerprint every built tag or commit must be signed with |
+| `WORKSPACE` | build workspace (default `~/electrs-deb-build`; `ELECTRS_DEB_WORKSPACE` or `--workspace` override it) |
+| `WATCH_NOTIFY` | command that receives the release watcher's report on standard input |
+| `REPO_KEY` | fingerprint of the repository's signing key (written by `publish-electrs-deb.sh --init`) |
 
 ## build-electrs-deb.sh
 
@@ -54,12 +70,13 @@ recorded tag that now points to another commit (re-tagged) is refused outright, 
 `--accept-upstream`. A branch or commit is built on its commit signature alone.
 
 **Checks before packaging:** binary for this architecture and linked to Debian's
-`librocksdb`; `dpkg-shlibdeps` dependencies; `systemd-analyze verify`; `electrs-nginx` syntax;
+`librocksdb`; `dpkg-shlibdeps` dependencies; `electrs-nginx` syntax;
 manual pages `electrs(1)` and `electrs-nginx(8)` generated (help2man) and complete; `md5sums`;
 smoke test (libraries resolve, `--version` matches, the package's default config parses,
 electrs creates its RocksDB index and then stops at the missing bitcoind — in a network
 namespace); Lintian (`-I --pedantic` clean; one override, `hardening-no-fortify-functions`:
-Rust does not use the C library's fortified functions).
+Rust does not use the C library's fortified functions). `systemd-analyze verify` of the unit
+is run and its output shown, but does not stop the build.
 
 **Output:** `out/electrs_<version>-<rev>_<arch>.deb` with `.sha256` (written only after every
 check passed; the publish script requires it) and `.buildinfo` (commit, tag object, signing
@@ -75,7 +92,7 @@ rebuild with different inputs (packaging, kit, Rust). Changelog and state per ar
 
 Adds checked `.deb` files to `/srv/apt/electrs` (`--repo`), signs and verifies the indexes,
 never replaces a pool file with different content (unless `--replace`), and `--prune-pool N`
-keeps N versions per architecture. `--init` creates the layout and signing key (recorded as
+keeps N versions per architecture (see Pruning). `--init` creates the layout and signing key (recorded as
 `REPO_KEY`; back it up with `gpg --export-secret-keys --armor <fpr>`) and puts
 `electrs.sources` and the public key in the repository root. See
 `./publish-electrs-deb.sh --help`.
@@ -91,6 +108,8 @@ git add upstream-reviewed && git commit -m "Accept electrs v0.11.1-blake2b.2"
 ```
 
 On the arm64 machine: sync the kit (with the committed `upstream-reviewed/`), build, publish.
+Revisions are counted per architecture (`state/<arch>/`), so one tag may be `-3` on amd64 and
+`-1` on arm64; apt compares versions per architecture, so that is fine.
 
 `watch-electrs-releases.sh` lists the fork's tags (it has no GitHub releases), builds a new
 one and never publishes; since every new tag stops for review, its usual report is "stopped for
@@ -102,6 +121,65 @@ cp systemd/electrs-deb-watch.* ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now electrs-deb-watch.timer
 sudo loginctl enable-linger "$USER"    # run without a login session
 ```
+
+## Pruning
+
+**Build workspace** (`~/electrs-deb-build`): `build-electrs-deb.sh … --prune N` keeps, after a
+successful build, the sources (`src/electrs-<commit>`) and cached builds (`build/<commit>-<arch>`)
+of the N most recently used commits, and the N newest packages of this architecture in `out/`
+(with their `.sha256`, `.buildinfo` and `.lintian`). It runs only together with a build. The
+release watcher passes `--prune 2` unless given other build options.
+
+Not pruned, and safe to delete by hand at any time (the next build fetches or rebuilds them):
+`cache/` (downloaded crates), `build/target-<arch>` (Rust's build directory) and
+`logs/build-*.log`. **Keep `state/`:** it holds the last version and changelog of each
+architecture. Without it, a rebuild of a version already published starts again at revision 1:
+the repository already has that file name with other content, so publishing refuses it.
+
+```sh
+./build-electrs-deb.sh --prune 2                               # build the newest tag, keep two
+rm -rf ~/electrs-deb-build/cache ~/electrs-deb-build/build/target-*   # reclaim space between builds
+find ~/electrs-deb-build/logs -name 'build-*.log' -mtime +90 -delete
+```
+
+**Repository** (`/srv/apt/electrs`): `publish-electrs-deb.sh … --prune-pool N` keeps the N
+newest versions of each package and architecture in the pool (N is at least 2, so the previous
+version stays for a rollback); packages added by the same run always stay. Old files are
+deleted only after the new indexes are signed and published, so no published index points to
+a missing file.
+
+```sh
+./publish-electrs-deb.sh --prune-pool 2 ~/electrs-deb-build/out/electrs_<version>_*.deb
+```
+
+## Clients on other machines
+
+Serve the repository's parent directory (`/srv/apt`) over HTTP, run
+`publish-electrs-deb.sh --init --url http://<host>/electrs` once more (it prints these steps),
+then on each client:
+
+```sh
+sudo install -d /etc/apt/keyrings
+curl -fsSL http://<host>/electrs/electrs-archive-keyring.gpg | sudo tee /etc/apt/keyrings/electrs-archive-keyring.gpg >/dev/null
+curl -fsSL http://<host>/electrs/electrs.sources | sudo tee /etc/apt/sources.list.d/electrs.sources >/dev/null
+sudo apt update && sudo apt install electrs
+```
+
+## Upgrades and rollback
+
+`sudo apt update && sudo apt upgrade` installs a newly published version; the service is
+restarted if it is enabled, and an enabled TLS proxy is re-rendered. `config.toml` and
+`nginx.env` are never changed by upgrades. To go back to the previous version (kept in the
+pool by `--prune-pool 2`):
+
+```sh
+apt list -a electrs                          # versions the repository has
+sudo apt install electrs=<previous version>
+```
+
+Before going back across a release, check electrs's release notes for index format changes:
+electrs 0.10 cannot read the index of 0.11, for example. After such a step back, delete the
+index (`db_dir`); electrs rebuilds it.
 
 ## On the client
 
@@ -118,9 +196,8 @@ service reads only that file. Set `cookie_file` or `auth`, and `db_dir`:
   without access to it, add `--skip-default-conf-files`.
 
 electrs speaks plain TCP only: for wallets on other machines use `electrs-nginx` (below).
-Details: `/usr/share/doc/electrs/README.Debian`, `man electrs`, `man electrs-nginx`. Purge
-removes `config.toml`, `nginx.env`, the certificate `setup-tls` issued and the nginx files
-`electrs-nginx` wrote; never the index or the `electrs` user.
+Details: `/usr/share/doc/electrs/README.Debian`, `man electrs`, `man electrs-nginx`. What
+remove and purge do: "Removing electrs".
 
 ## TLS for wallets: electrs-nginx
 
@@ -134,24 +211,48 @@ sudo electrs-nginx setup-tls --name electrs.home --listen 192.168.1.2:50002 \
 sudo electrs-nginx status            # enable / disable / renew; settings kept in /etc/electrs/nginx.env
 ```
 
-Everything goes through the helper's options; nothing else needs editing. nginx allows one
+The name, listen address, allowed networks and stream directory are set with options and saved
+in `nginx.env`; `--timer` enables automatic renewal (otherwise `sudo electrs-nginx renew`
+before expiry). Two settings are edited in `nginx.env` itself, followed by
+`sudo electrs-nginx enable`: `TLS_CERT`/`TLS_KEY` to use a certificate of your own instead of
+one from `setup-tls`, and `TIMEOUT` (idle connections, default `10m`). nginx allows one
 `stream {}` block, and `electrs-nginx` deals with that itself: it puts `electrs.conf` into the
 directory an existing block includes, or keeps its own block
 (`/etc/nginx/modules-enabled/90-electrs-stream.conf`) when nginx has none, and hands over to
 a block that appears later. It never touches files it did not write; purge removes the ones
 it did. See `electrs-nginx(8)`.
 
+## Removing electrs
+
+```sh
+sudo electrs-nginx disable     # first, if the TLS proxy is enabled (electrs-nginx goes with the package)
+sudo apt remove electrs        # stops and removes the program; settings, certificate and index stay
+sudo apt purge electrs         # also removes config.toml, nginx.env, nginx.state, the certificate
+                               # setup-tls issued and the nginx files electrs-nginx wrote
+```
+
+Purge keeps what may still be wanted; remove it yourself if not:
+
+```sh
+sudo rm -rf /var/lib/electrs                     # the index (or your db_dir)
+sudo deluser --system electrs                    # the electrs user and group
+sudo rm -rf /etc/systemd/system/electrs.service.d && sudo systemctl daemon-reload   # your drop-ins
+sudo rm /etc/apt/sources.list.d/electrs.sources /etc/apt/keyrings/electrs-archive-keyring.gpg
+sudo apt update                                  # the repository is gone for this machine
+```
+
 ## Tests
 
 - `tests/watch-test.sh`: the release watcher, offline (a local git repository with tags and a
   stand-in build; no sudo, no network).
-- `tests/knots-regtest.sh <electrs> <bitcoind>`: electrs against a Bitcoin Knots regtest node
+- `tests/knots-regtest.sh <electrs> <bitcoind> [bitcoin-cli]`: electrs against a Bitcoin Knots regtest node
   across the BLAKE2b fork: v2 headers served byte for byte, a payment in a v2 block, restart,
   reorg (as the calling user, in a scratch directory).
 - `tests/publish-test.sh`: the publish script against a throw-away repository (sudo; needs
   `REPO_KEY`).
 - `tests/package-test.sh <deb> [bitcoind]`: install, service, sandbox, config, upgrade, the
-  nginx TLS proxy (both stream-block cases, certificates, renewal, a wallet request over TLS),
+  nginx TLS proxy (an existing stream block, none, and one appearing later; certificates,
+  renewal, a wallet request over TLS),
   remove and purge; with a Knots `bitcoind` binary also a regtest node that electrs indexes and serves.
   **Test machine only.**
 
