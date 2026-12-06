@@ -426,8 +426,15 @@ subst "$KIT/packaging/control.in" > "$ST/DEBIAN/control"
 # md5sums of every shipped file (dpkg --verify, debsums)
 (cd "$ST" && find . -path ./DEBIAN -prune -o -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 md5sum) > "$ST/DEBIAN/md5sums"
 grep -E '^(Version|Installed-Size|Depends):' "$ST/DEBIAN/control"
+# The unit files checked against this machine's systemd (a staging root alone lacks the system
+# units they need, e.g. sysinit.target). Expected here, as the package is not installed yet:
+# its programs and man pages are missing. Anything else is shown; it does not stop the build.
 if command -v systemd-analyze >/dev/null; then
-  systemd-analyze verify --root="$ST" "$ST/usr/lib/systemd/system/electrs.service" 2>&1 | grep -v -e 'electrs.service: Command /usr/bin/electrs' -e 'bitcoind.service' || true
+  ua=$(systemd-analyze verify "$ST"/usr/lib/systemd/system/electrs.service \
+         "$ST"/usr/lib/systemd/system/electrs-tls-renew.service "$ST"/usr/lib/systemd/system/electrs-tls-renew.timer 2>&1 \
+       | grep -v -E -e ': Command /usr/s?bin/electrs(-nginx)? is not executable: No such file or directory$' \
+                     -e ": Command 'man electrs(-nginx)?\\([0-9]\\)' failed with code [0-9]+$" || true)
+  if [ -n "$ua" ]; then echo "systemd-analyze verify (not fatal):"; sed 's/^/  /' <<<"$ua"; else echo "systemd-analyze verify: units OK"; fi
 fi
 
 step "Smoke test"

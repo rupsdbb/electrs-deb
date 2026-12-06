@@ -79,8 +79,9 @@ namespace); Lintian with `-I --pedantic` (errors and warnings stop the build; in
 pedantic tags are shown). Two overrides: `hardening-no-fortify-functions` (Rust does not use the
 C library's fortified functions) and `initial-upload-closes-no-bugs` (a private package closes
 no Debian bug; Lintian raises it for revision 1 only and reports the override as unused, at
-info level, for later revisions). `systemd-analyze verify` of the unit
-is run and its output shown, but does not stop the build.
+info level, for later revisions). `systemd-analyze verify` checks the three unit files against the build machine's systemd;
+apart from the package's own programs and man pages not being installed there yet, anything
+it reports is shown, but does not stop the build.
 
 **Output:** `out/electrs_<version>-<rev>_<arch>.deb` with `.sha256` (written only after every
 check passed; the publish script requires it) and `.buildinfo` (commit, tag object, signing
