@@ -28,7 +28,7 @@ sudo apt update && sudo apt install electrs
 - About 2 GB free for the workspace and 2 GB of memory (the LTO link); a build takes 5–15
   minutes. Later builds of the same commit come from the cache.
 - A user with working `sudo` (missing build tools — `cargo`, `rustc`, `clang`, `libclang-dev`,
-  `cmake`, `librocksdb-dev`, `lintian`… — are installed with `apt-get`; publishing writes with `sudo install`).
+  `cmake`, `librocksdb-dev`, `help2man`, `lintian`… — are installed with `apt-get`; publishing writes with `sudo install`).
 - Unprivileged user namespaces (`unshare -rn`): the smoke test runs electrs without network.
 - Network access to github.com and crates.io.
 
@@ -53,10 +53,13 @@ compare link. Read the changes, then `build-electrs-deb.sh <tag> --accept-upstre
 recorded tag that now points to another commit (re-tagged) is refused outright, also with
 `--accept-upstream`. A branch or commit is built on its commit signature alone.
 
-**Checks before packaging:** binary for this architecture; `dpkg-shlibdeps` dependencies;
-`systemd-analyze verify`; smoke test (libraries resolve, `--version` matches, the package's
-default config parses, electrs creates its RocksDB index and then stops at the missing
-bitcoind — in a network namespace); Lintian (overrides only for static Rust linking).
+**Checks before packaging:** binary for this architecture and linked to Debian's
+`librocksdb`; `dpkg-shlibdeps` dependencies; `systemd-analyze verify`; `electrs-nginx` syntax;
+manual pages `electrs(1)` and `electrs-nginx(8)` generated (help2man) and complete; `md5sums`;
+smoke test (libraries resolve, `--version` matches, the package's default config parses,
+electrs creates its RocksDB index and then stops at the missing bitcoind — in a network
+namespace); Lintian (`-I --pedantic` clean; one override, `hardening-no-fortify-functions`:
+Rust does not use the C library's fortified functions).
 
 **Output:** `out/electrs_<version>-<rev>_<arch>.deb` with `.sha256` (written only after every
 check passed; the publish script requires it) and `.buildinfo` (commit, tag object, signing
@@ -76,7 +79,6 @@ keeps N versions per architecture. `--init` creates the layout and signing key (
 `REPO_KEY`; back it up with `gpg --export-secret-keys --armor <fpr>`) and puts
 `electrs.sources` and the public key in the repository root. See
 `./publish-electrs-deb.sh --help`.
-
 
 ## Releasing a new version
 
@@ -104,12 +106,21 @@ sudo loginctl enable-linger "$USER"    # run without a login session
 ## On the client
 
 `/etc/electrs/config.toml` is written once and never touched by upgrades (not a conffile); the
-service reads only that file. Set `cookie_file` (the `electrs` user must be able to read it:
-`adduser electrs bitcoin` + `rpccookieperms=group`) or `auth`, and `db_dir`. A `db_dir` outside
-`/var/lib/electrs` needs a `ReadWritePaths=` drop-in. Until a node is reachable the service
-retries every 30 s and gives up after 10 tries (`systemctl reset-failed electrs`). Plain TCP
-only: put a TLS proxy in front for other machines. Details:
-`/usr/share/doc/electrs/README.Debian`. Purge removes the config, never the index.
+service reads only that file. Set `cookie_file` or `auth`, and `db_dir`:
+
+- Cookie: the `electrs` user must be able to read it: `adduser electrs bitcoin`,
+  `rpccookieperms=group` in `bitcoin.conf`, and the node's data directory (for mainnet, the
+  directory with `.cookie`) mode 0750 — bitcoind creates a missing network directory 0700.
+- A `db_dir` outside `/var/lib/electrs` needs a `ReadWritePaths=` drop-in (`systemctl edit electrs`).
+- Until a node is reachable the service retries every 30 s and gives up after 10 tries
+  (`systemctl reset-failed electrs`).
+- electrs 0.11 reads `/etc/electrs/config.toml` even for `--version` and `--help`; as a user
+  without access to it, add `--skip-default-conf-files`.
+
+electrs speaks plain TCP only: for wallets on other machines use `electrs-nginx` (below).
+Details: `/usr/share/doc/electrs/README.Debian`, `man electrs`, `man electrs-nginx`. Purge
+removes `config.toml`, `nginx.env`, the certificate `setup-tls` issued and the nginx files
+`electrs-nginx` wrote; never the index or the `electrs` user.
 
 ## TLS for wallets: electrs-nginx
 
@@ -132,6 +143,11 @@ it did. See `electrs-nginx(8)`.
 
 ## Tests
 
+- `tests/watch-test.sh`: the release watcher, offline (a local git repository with tags and a
+  stand-in build; no sudo, no network).
+- `tests/knots-regtest.sh <electrs> <bitcoind>`: electrs against a Bitcoin Knots regtest node
+  across the BLAKE2b fork: v2 headers served byte for byte, a payment in a v2 block, restart,
+  reorg (as the calling user, in a scratch directory).
 - `tests/publish-test.sh`: the publish script against a throw-away repository (sudo; needs
   `REPO_KEY`).
 - `tests/package-test.sh <deb> [bitcoind]`: install, service, sandbox, config, upgrade, the
