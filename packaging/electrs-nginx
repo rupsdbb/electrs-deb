@@ -48,6 +48,7 @@ say() { [ "$QUIET" = 1 ] || echo "$*"; }
 usage() { awk 'NR > 2 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit "${1:-0}"; }
 TLS_DIR=/etc/electrs/tls
 RENEW_CONF=$TLS_DIR/renew.env
+RENEW_STATUS=$TLS_DIR/renew.status    # outcome of the last renew run (for status)
 ISSUED_MARK=$TLS_DIR/.issued-by-electrs-nginx
 DEF_CERT=$TLS_DIR/fullchain.pem
 DEF_KEY=$TLS_DIR/privkey.pem
@@ -429,6 +430,12 @@ status() {
         if timer_on; then echo "renewal: automatic (electrs-tls-renew.timer), from $(get "$RENEW_CONF" CA)"
         else echo "renewal: manual (timer off; run electrs-nginx renew before expiry), from $(get "$RENEW_CONF" CA)"; fi
         [ -r "$cakey" ] || echo "WARNING: the CA key $cakey is not readable: the certificate will not be renewed (run setup-tls again with its new place)"
+        # the last renewal check, by the timer or by hand (written by renew itself)
+        if [ -f "$RENEW_STATUS" ]; then
+            echo "last renewal check: $(get "$RENEW_STATUS" CHECKED) ($(get "$RENEW_STATUS" RESULT)): $(get "$RENEW_STATUS" MESSAGE)"
+            [ "$(get "$RENEW_STATUS" RESULT)" = ok ] \
+                || echo "WARNING: the last renewal check failed; details: journalctl -u electrs-tls-renew.service"
+        fi
         case "$(get "$RENEW_CONF" CA) $cakey" in
             /tmp/*|*" /tmp/"*|/var/tmp/*|*" /var/tmp/"*)
                 echo "WARNING: the CA is under /tmp or /var/tmp: electrs-tls-renew.timer (private /tmp) cannot read it; run setup-tls again with the CA elsewhere" ;;
@@ -444,7 +451,17 @@ case ${1:-} in
     disable) disable ;;
     status) status ;;
     setup-tls) shift; setup_tls "$@" ;;
-    renew) shift; renew "$@" ;;
+    renew)  # the outcome is recorded for status, whether run by the timer or by hand
+        shift; rc=0
+        out=$(renew "$@" 2>&1) || rc=$?
+        [ -z "$out" ] || printf '%s\n' "$out"
+        if [ -d "$TLS_DIR" ] && [ -f "$RENEW_CONF" ]; then
+            msg=$(tail -n 1 <<<"$out" | tr -d '\n' | sed 's/^electrs-nginx: //')
+            printf 'CHECKED=%s\nRESULT=%s\nMESSAGE=%s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" \
+                "$([ "$rc" = 0 ] && echo ok || echo failed)" "$msg" > "$RENEW_STATUS.new" \
+                && mv -f "$RENEW_STATUS.new" "$RENEW_STATUS"
+        fi
+        exit "$rc" ;;
     refresh)  # postinst: re-render an enabled proxy after an upgrade; never fails the upgrade
         QUIET=1
         if [ -f "$STATE" ]; then

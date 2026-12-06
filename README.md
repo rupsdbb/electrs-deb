@@ -163,11 +163,15 @@ Serve the repository's parent directory (`/srv/apt`) over HTTP, run
 then on each client:
 
 ```sh
-sudo install -d /etc/apt/keyrings
-curl -fsSL http://<host>/electrs/electrs-archive-keyring.gpg | sudo tee /etc/apt/keyrings/electrs-archive-keyring.gpg >/dev/null
 curl -fsSL http://<host>/electrs/electrs.sources | sudo tee /etc/apt/sources.list.d/electrs.sources >/dev/null
+K=$(sed -n 's/^Signed-By: *//p' /etc/apt/sources.list.d/electrs.sources)   # where apt expects the key
+sudo install -d "$(dirname "$K")"
+curl -fsSL "http://<host>/electrs/$(basename "$K")" | sudo tee "$K" >/dev/null
 sudo apt update && sudo apt install electrs
 ```
+
+The key goes where `electrs.sources` says (`Signed-By:`): `/etc/apt/keyrings/electrs-archive-keyring.gpg`
+unless the repository was set up with `--keyring`.
 
 ## Upgrades and rollback
 
@@ -198,6 +202,10 @@ service reads only that file. Set `cookie_file` or `auth`, and `db_dir`:
   (`systemctl reset-failed electrs`).
 - electrs 0.11 reads `/etc/electrs/config.toml` even for `--version` and `--help`; as a user
   without access to it, add `--skip-default-conf-files`.
+- `auth` and `cookie_file` must not both be set: electrs stops with "ambiguous configuration".
+- Slow replies on a small machine (wallet calls taking long while the mempool is synced): raise
+  `jsonrpc_timeout_secs` (default 15) in `config.toml`, or set `ignore_mempool = true` if
+  unconfirmed transactions are not needed. Both are electrs's own settings.
 
 electrs speaks plain TCP only: for wallets on other machines use `electrs-nginx` (below).
 Details: `/usr/share/doc/electrs/README.Debian`, `man electrs`, `man electrs-nginx`. What
@@ -218,7 +226,9 @@ sudo electrs-nginx status            # enable / disable / renew; settings kept i
 The name, listen address, allowed networks and stream directory are set with options and saved
 in `nginx.env`; `--timer` enables automatic renewal (otherwise `sudo electrs-nginx renew`
 before expiry; the timer needs the CA and its key to stay readable where they are, and not
-under `/tmp` or `/var/tmp`, which it cannot see). Two settings are edited in `nginx.env` itself, followed by
+under `/tmp` or `/var/tmp`, which it cannot see). `sudo electrs-nginx status` shows the timer's
+last renewal check and warns if it failed; a failed run also appears in `systemctl --failed`.
+Two settings are edited in `nginx.env` itself, followed by
 `sudo electrs-nginx enable`: `TLS_CERT`/`TLS_KEY` to use a certificate of your own instead of
 one from `setup-tls`, and `TIMEOUT` (idle connections, default `10m`). nginx allows one
 `stream {}` block, and `electrs-nginx` deals with that itself: it puts `electrs.conf` into the

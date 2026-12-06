@@ -212,9 +212,16 @@ sudo systemctl start electrs-tls-renew.service >/dev/null 2>&1
 t "electrs-tls-renew.service renews the certificate (as the timer does)" \
   bash -c "[ \"\$(systemctl show -P Result electrs-tls-renew.service)\" = success ] && [ \"\$(sudo openssl x509 -in /etc/electrs/tls/fullchain.pem -noout -serial)\" != '$s1' ]"
 t "  and the proxy serves the renewed certificate" tls_ok
+t "status reports the last renewal check and its result" bash -c "sudo electrs-nginx status | grep -q '^last renewal check: .*(ok): renewed the certificate'"
 sudo sed -i 's/^RENEW_BEFORE=.*/RENEW_BEFORE=30/' /etc/electrs/tls/renew.env
 sudo sed -i 's#^CA_KEY=.*#CA_KEY=/tmp/elsewhere-key.pem#' /etc/electrs/tls/renew.env
 t "status warns about a CA under /tmp (the timer cannot read it)" bash -c "sudo electrs-nginx status | grep -q 'WARNING: the CA is under /tmp'"
+# a renewal that is due while the CA key is gone: the unit fails, status says so
+sudo sed -i 's#^CA_KEY=.*#CA_KEY=/srv/electrs-test-ca/missing-key.pem#; s/^RENEW_BEFORE=.*/RENEW_BEFORE=500/' /etc/electrs/tls/renew.env
+sudo systemctl start electrs-tls-renew.service >/dev/null 2>&1
+t "a failed renewal shows in status as a warning" bash -c "sudo electrs-nginx status | grep -q 'WARNING: the last renewal check failed'"
+sudo sed -i 's/^RENEW_BEFORE=.*/RENEW_BEFORE=30/' /etc/electrs/tls/renew.env
+sudo systemctl reset-failed electrs-tls-renew.service 2>/dev/null
 sudo sed -i "s#^CA_KEY=.*#CA_KEY=$CA/rootCA-key.pem#" /etc/electrs/tls/renew.env
 sudo mv "$SITE" "$T/ours"; echo "# someone else's" | sudo tee "$SITE" >/dev/null
 t "enable refuses to overwrite a foreign file" bash -c "! sudo electrs-nginx enable && grep -qx \"# someone else's\" \$SITE"
@@ -223,7 +230,19 @@ sudo apt-get install -y --reinstall "$DEB" >/dev/null 2>&1
 t "reinstall keeps the proxy enabled and the settings" bash -c "sudo head -1 \$SITE | grep -q electrs-nginx && sudo grep -q '^SERVER_NAME=electrs.test' $NG && sudo nginx -t"
 [ -z "$BITCOIND" ] || sudo pkill -u electrs-test bitcoind
 
-section "7. Remove and purge"
+section "7. Remove, then install again"
+sudo systemctl enable electrs-tls-renew.timer >/dev/null 2>&1   # as setup-tls --timer leaves it
+inv0=$(systemctl show -P InvocationID electrs)
+sudo apt-get remove -y electrs >/dev/null 2>&1
+t "remove masks the service and the renewal timer" bash -c "[ \"\$(systemctl is-enabled electrs 2>&1)\" = masked ] && [ \"\$(systemctl is-enabled electrs-tls-renew.timer 2>&1)\" = masked ]"
+sudo apt-get install -y "$DEB" >/dev/null 2>&1
+t "installing again unmasks: the service is enabled" bash -c "[ \"\$(systemctl is-enabled electrs)\" = enabled ]"
+inv1=$(systemctl show -P InvocationID electrs)
+t "  and started anew (new invocation)" bash -c "[ -n '$inv1' ] && [ '$inv1' != '$inv0' ]"
+t "  and the renewal timer is enabled and active again" bash -c "[ \"\$(systemctl is-enabled electrs-tls-renew.timer)\" = enabled ] && systemctl is-active electrs-tls-renew.timer"
+t "  and the TLS proxy is still in place" bash -c "sudo head -1 \$SITE | grep -q electrs-nginx && sudo nginx -t"
+
+section "8. Remove and purge"
 sudo apt-get remove -y electrs >/dev/null 2>&1
 t "remove stops the service" bash -c "! systemctl is-active electrs"
 t "remove keeps the config and the index" bash -c "sudo test -f $CONF && sudo test -d /var/lib/electrs/bitcoin"

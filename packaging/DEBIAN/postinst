@@ -24,6 +24,10 @@ if [ "$1" = configure ]; then
 fi
 
 if [ "$1" = configure ] || [ "$1" = abort-upgrade ] || [ "$1" = abort-deconfigure ] || [ "$1" = abort-remove ]; then
+    # "apt remove" masks both units (postrm); a later installation takes the mask away again,
+    # so an enabled service, or a renewal timer enabled by setup-tls --timer, runs again.
+    deb-systemd-helper unmask electrs.service >/dev/null || true
+    deb-systemd-helper unmask electrs-tls-renew.timer >/dev/null || true
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload >/dev/null || true
     fi
@@ -35,6 +39,13 @@ if [ "$1" = configure ] || [ "$1" = abort-upgrade ] || [ "$1" = abort-deconfigur
     fi
     if [ -d /run/systemd/system ] && deb-systemd-helper --quiet is-enabled electrs.service; then
         deb-systemd-invoke restart electrs.service >/dev/null || true
+    fi
+    # The renewal timer runs only if setup-tls --timer enabled it; start it again after a
+    # removal stopped it.
+    # (setup-tls enables it with systemctl, so its link, not deb-systemd-helper's state, says
+    # whether it is enabled; restart also recovers it from the failed state.)
+    if [ -d /run/systemd/system ] && [ -L /etc/systemd/system/timers.target.wants/electrs-tls-renew.timer ]; then
+        deb-systemd-invoke restart electrs-tls-renew.timer >/dev/null || true
     fi
 fi
 exit 0

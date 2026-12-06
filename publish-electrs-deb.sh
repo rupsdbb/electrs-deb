@@ -288,21 +288,25 @@ bad = False
 for name, versions in sorted(pkgs.items()):
     top = newest(versions)
     for field in ("Depends", "Recommends"):
-        need = {}
         for clause in top.get(field, "").split(","):
-            if "|" in clause:
+            # "a | b": either alternative is enough. An alternative from outside this
+            # repository (e.g. Debian's) cannot be judged here, so it counts as available.
+            alts = []
+            for alt in clause.split("|"):
+                m = re.fullmatch(r"\s*([a-z0-9.+-]+)(?::\S+)?\s*(?:\((\S+)\s+(\S+)\))?\s*", alt)
+                if not m or m.group(1) == name:
+                    alts = None; break
+                alts.append(m.groups())
+            if not alts or any(dep not in pkgs for dep, _, _ in alts):
                 continue
-            m = re.fullmatch(r"\s*([a-z0-9.+-]+)(?::\S+)?\s*(?:\((\S+)\s+(\S+)\))?\s*", clause)
-            if m and m.group(1) in pkgs and m.group(1) != name:
-                need.setdefault(m.group(1), []).append((m.group(2), m.group(3)))
-        for dep, cons in sorted(need.items()):
-            if not any(all(op is None or dpkg(p["Version"], OPS[op], v) for op, v in cons) for p in pkgs[dep]):
-                bad = True
-                want = ", ".join(f"{op} {v}" for op, v in cons if op)
-                have = ", ".join(sorted(p["Version"] for p in pkgs[dep]))
-                print(f"ERROR: {sys.argv[2]}: {name} {top['Version']} {field.lower()} {dep} ({want}), "
-                      f"but this repository would only have {have}. Publish the matching {dep} "
-                      f"too (or keep it: a larger --prune-pool).", file=sys.stderr)
+            if any(any(op is None or dpkg(p["Version"], OPS[op], v) for p in pkgs[dep]) for dep, op, v in alts):
+                continue
+            bad = True
+            want = " | ".join(f"{dep}" + (f" ({op} {v})" if op else "") for dep, op, v in alts)
+            have = "; ".join(f"{dep} " + ", ".join(sorted(p["Version"] for p in pkgs[dep])) for dep, _, _ in alts)
+            print(f"ERROR: {sys.argv[2]}: {name} {top['Version']} {field.lower()} {want}, "
+                  f"but this repository would only have {have}. Publish a matching package "
+                  f"too (or keep it: a larger --prune-pool).", file=sys.stderr)
 sys.exit(1 if bad else 0)
 PYEOF
 done

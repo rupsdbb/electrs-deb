@@ -3,5 +3,6 @@
 set -e
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     deb-systemd-invoke stop electrs.service >/dev/null || true
+    deb-systemd-invoke stop electrs-tls-renew.timer >/dev/null || true
 fi
 exit 0

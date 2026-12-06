@@ -24,7 +24,12 @@ Until the node is reachable the service retries every 30 s and stops after 10 tr
 ("systemctl reset-failed electrs", then start it again).
 
 electrs reads /etc/electrs/config.toml even for --version and --help; as a user who cannot
-read it, add --skip-default-conf-files.
+read it, add --skip-default-conf-files. auth and cookie_file must not both be set (electrs
+stops with "ambiguous configuration").
+
+On a small machine, if wallet calls are slow while the mempool is synced, raise
+jsonrpc_timeout_secs (default 15) in config.toml, or set ignore_mempool = true if
+unconfirmed transactions are not needed.
 
 Index elsewhere
 ---------------
@@ -50,7 +55,9 @@ electrs-nginx writes an nginx "stream" server (TLS on port 50002 -> electrs) fro
 issues a certificate for that name from your own CA (mkcert's or any other) into
 /etc/electrs/tls and enables the proxy; add --timer for automatic renewal (otherwise run
 "sudo electrs-nginx renew" before it expires). The renewal timer reads the CA where it was
-given, so keep it there, and not under /tmp or /var/tmp (the timer has a private /tmp). Options (--name, --listen, --allow,
+given, so keep it there, and not under /tmp or /var/tmp (the timer has a private /tmp).
+"sudo electrs-nginx status" shows the last renewal check and warns if it failed; a failed
+run also appears in "systemctl --failed". Options (--name, --listen, --allow,
 --stream-dir) are saved to nginx.env, so "sudo electrs-nginx enable" later reuses them. With a
 certificate of your own instead, set TLS_CERT and TLS_KEY in nginx.env and run
 "sudo electrs-nginx enable --name ...". Then add the CA to each wallet and connect to

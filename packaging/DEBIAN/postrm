@@ -18,7 +18,7 @@ case "$1" in
         # Certificates made by electrs-nginx setup-tls (never ones you put there yourself).
         if [ -f /etc/electrs/tls/.issued-by-electrs-nginx ]; then
             rm -f /etc/electrs/tls/fullchain.pem /etc/electrs/tls/privkey.pem \
-                /etc/electrs/tls/renew.env /etc/electrs/tls/.issued-by-electrs-nginx \
+                /etc/electrs/tls/renew.env /etc/electrs/tls/renew.status /etc/electrs/tls/.issued-by-electrs-nginx \
                 /etc/electrs/tls/.prev-cert /etc/electrs/tls/.prev-key
             rmdir /etc/electrs/tls 2>/dev/null || true
         fi

@@ -265,7 +265,10 @@ if [ "$CHECK_ONLY" = 1 ]; then step "Preflight passed (--check)"; exit 0; fi
 
 # ----------------------------------------------------------------------------- build
 BLD=$WS/build/${COMMIT:0:12}-$DEB_ARCH
-RECIPE=$(sed -n '/^# >>> build/,/^# <<< build/p' "$KIT/build-electrs-deb.sh" | grep -v '^[[:space:]]*#' | { cat; echo "$RUST_VERSION"; } | sha256sum | cut -c1-16)
+# The cached binary is reused only if the build commands, Rust and the native inputs (RocksDB's
+# headers and library, clang/libclang for the generated RocksDB bindings) are unchanged.
+NATIVE=$(dpkg-query -W -f='${Package}=${Version}\n' librocksdb-dev clang libclang-dev 2>/dev/null | sort)
+RECIPE=$(sed -n '/^# >>> build/,/^# <<< build/p' "$KIT/build-electrs-deb.sh" | grep -v '^[[:space:]]*#' | { cat; echo "$RUST_VERSION"; echo "$NATIVE"; } | sha256sum | cut -c1-16)
 if [ "$CLEAN" = 1 ] || { [ -e "$BLD/.done" ] && [ "$(cat "$BLD/.done")" != "$RECIPE" ]; }; then rm -rf "$BLD"; fi
 if [ ! -e "$BLD/.done" ]; then
 # >>> build
