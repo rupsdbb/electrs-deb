@@ -463,7 +463,8 @@ if [ "$LINTIAN" = 1 ]; then
     cp "$INC/$DEB.lintian" "$WS/out/"; rm -rf "$INC"
     die "Lintian reported errors/warnings (see $WS/out/$DEB.lintian); package removed, state not updated"
   fi
-  if grep -qE '^[IP]: ' "$INC/$DEB.lintian"; then echo "Lintian: no errors or warnings; info/pedantic:"; grep -E '^[IP]: ' "$INC/$DEB.lintian"
+  if grep -qE '^[IP]: ' "$INC/$DEB.lintian"; then echo "Lintian: no errors or warnings; info/pedantic:"
+    grep -E '^[IP]: ' "$INC/$DEB.lintian" | sed 's/^\(I: electrs: unused-override initial-upload-closes-no-bugs.*\)$/\1  (expected after revision 1)/' 
   else echo "Lintian: clean (-I --pedantic)"; fi
 fi
 (cd "$INC" && sha256sum "$DEB") > "$INC/$DEB.sha256"

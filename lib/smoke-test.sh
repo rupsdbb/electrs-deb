@@ -26,9 +26,11 @@ mkdir -p "$T/db"
 rc=0
 ( cd "$T" && HOME=$T timeout 20 unshare -rn sh -c 'ip link set lo up 2>/dev/null; exec "$0" --conf "$1" --skip-default-conf-files' \
     "$B" "$T/config.toml" ) > "$T/log" 2>&1 || rc=$?
-sed 's/^/  | /' "$T/log" | tail -n 15
-[ "$rc" != 124 ] || fail "electrs neither failed nor came up within 20 s"
+# electrs's own output is shown only when the test fails: on success it always ends with
+# "Error: electrs failed ... daemon not available", which is the expected result here.
+show() { echo "electrs's output:" >&2; sed 's/^/  | /' "$T/log" | tail -n 15 >&2; }
+[ "$rc" != 124 ] || { show; fail "electrs neither failed nor came up within 20 s"; }
 # (not just "daemon": electrs's startup line always names daemon_rpc_addr)
-grep -qE 'daemon not available|Connection refused' "$T/log" || fail "electrs did not get as far as contacting bitcoind"
-[ -f "$T/db/bitcoin/CURRENT" ] || fail "electrs did not open its index database in $T/db/bitcoin"
-echo "configuration parsed, index database opened, bitcoind contacted (none running): OK"
+grep -qE 'daemon not available|Connection refused' "$T/log" || { show; fail "electrs did not get as far as contacting bitcoind"; }
+[ -f "$T/db/bitcoin/CURRENT" ] || { show; fail "electrs did not open its index database in $T/db/bitcoin"; }
+echo "smoke test OK: config parsed, index database created, then stopped at the missing bitcoind (expected: none runs here)"
