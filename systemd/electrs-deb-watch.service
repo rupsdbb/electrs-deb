@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds a new electrs release when one appears (watch-electrs-releases.sh). Never publishes.
+# A systemd *user* unit for the account that builds; see the README ("Watching for new
+# releases"). Edit the path if the kit is not in ~/electrs-deb.
+[Unit]
+Description=Build new electrs releases as Debian packages (no publishing)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/electrs-deb/watch-electrs-releases.sh
+# A first build takes 10-40 minutes (RocksDB).
+TimeoutStartSec=infinity
+Nice=10
+IOSchedulingClass=idle

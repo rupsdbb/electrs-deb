@@ -1,0 +1,31 @@
+# electrs settings (package electrs). Written once on first installation; upgrades never
+# change this file. Every option: electrs --help, or
+# /usr/share/doc/electrs/config_specification.toml.gz. Options given on the command line or
+# as ELECTRS_* environment variables override this file.
+
+# bitcoin = mainnet. Also: testnet, testnet4, regtest, signet.
+network = "bitcoin"
+
+# The node: RPC (port 8332 on mainnet) and P2P (8333). electrs needs a non-pruned node;
+# txindex is not required.
+daemon_rpc_addr = "127.0.0.1:8332"
+daemon_p2p_addr = "127.0.0.1:8333"
+
+# RPC authentication: the node's cookie file (the electrs user must be able to read it,
+# e.g. add electrs to the node's group and set rpccookieperms=group in bitcoin.conf) ...
+cookie_file = "/var/lib/bitcoind/.cookie"
+# ... or a fixed rpcauth user instead (then remove cookie_file):
+# auth = "electrs:password"
+
+# The index (about 50 GB on mainnet; fast storage helps). Another directory needs a
+# systemd drop-in, see /usr/share/doc/electrs/README.Debian.
+db_dir = "/var/lib/electrs"
+
+# Electrum protocol, plain TCP. Keep it on localhost and put a TLS proxy in front for
+# wallets on other machines.
+electrum_rpc_addr = "127.0.0.1:50001"
+
+# Prometheus metrics.
+monitoring_addr = "127.0.0.1:4224"
+
+log_filters = "INFO"

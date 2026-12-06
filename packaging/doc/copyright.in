@@ -1,0 +1,23 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: electrs
+Upstream-Contact: rupsdbb (rs-electrum-server); Jason Sopko <jason@sopko.net> (BLAKE2b
+ support); Roman Zeyde (electrs)
+Source: @HOMEPAGE@
+Comment: Built from @SOURCE_URL@ @SOURCE_REF@, commit @COMMIT@,
+ whose signature was verified against key @SIGNING_KEY@.
+ The binary links the Rust crates listed in third-party-licenses.tsv statically and
+ Debian's librocksdb (@ROCKSDB_VERSION@) dynamically.
+
+Files: usr/bin/electrs usr/share/doc/electrs/config_specification.toml.gz
+Copyright: 2018-2026 Roman Zeyde and the electrs contributors; 2026 Jason Sopko; 2026 rupsdbb
+License: MIT
+
+Files: usr/lib/systemd/* usr/share/electrs/* usr/share/doc/electrs/README.Debian
+Copyright: @COPYRIGHT_YEARS@ @MAINTAINER@
+License: GPL-3.0-or-later
+
+License: MIT
+@MIT_LICENSE@
+
+License: GPL-3.0-or-later
+ See /usr/share/common-licenses/GPL-3.

@@ -1,0 +1,34 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+if [ "$1" = configure ]; then
+    if ! getent passwd electrs >/dev/null 2>&1; then
+        adduser --system --group --home /var/lib/electrs --no-create-home \
+            --disabled-login --disabled-password electrs >/dev/null
+    fi
+    install -d -o electrs -g electrs -m 0750 /var/lib/electrs
+    # The configuration is the administrator's: written once, never
+    # replaced; dpkg does not track it, so upgrades never prompt about it.
+    install -d -o root -g electrs -m 0750 /etc/electrs
+    if [ ! -e /etc/electrs/config.toml ]; then
+        install -o root -g electrs -m 0640 /usr/share/electrs/config.toml \
+            /etc/electrs/config.toml
+    fi
+fi
+
+if [ "$1" = configure ] || [ "$1" = abort-upgrade ] || [ "$1" = abort-deconfigure ] || [ "$1" = abort-remove ]; then
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload >/dev/null || true
+    fi
+    # Enabled on first installation only; an administrator's disable is kept.
+    if deb-systemd-helper debian-installed electrs.service; then
+        deb-systemd-helper update-state electrs.service >/dev/null || true
+    else
+        deb-systemd-helper enable electrs.service >/dev/null || true
+    fi
+    if [ -d /run/systemd/system ] && deb-systemd-helper --quiet is-enabled electrs.service; then
+        deb-systemd-invoke restart electrs.service >/dev/null || true
+    fi
+fi
+exit 0

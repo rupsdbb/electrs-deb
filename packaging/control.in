@@ -1,0 +1,20 @@
+Package: electrs
+Version: @DEB_VERSION@
+Section: net
+Priority: optional
+Architecture: @DEB_ARCH@
+Installed-Size: @INSTALLED_SIZE@
+Depends: adduser, @SHLIBS@
+Suggests: bitcoind
+Maintainer: @MAINTAINER@
+Homepage: @HOMEPAGE@
+Description: Electrum server in Rust, Bitcoin Knots BLAKE2b fork
+ electrs @ELECTRS_VERSION@, an efficient Electrum protocol server that indexes
+ the block chain of a local full node. Built from rs-electrum-server
+ (romanz/electrs with Jason Sopko's support for Bitcoin Knots' BLAKE2b
+ header v2 blocks): @SOURCE_DESC@,
+ signed by @SIGNING_KEY@.
+ .
+ Runs as the electrs system user in a hardened systemd unit, serving plain
+ TCP on 127.0.0.1:50001 by default; settings in /etc/electrs/config.toml,
+ index in /var/lib/electrs.

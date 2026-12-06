@@ -1,0 +1,41 @@
+electrs for Debian
+==================
+
+Built from @SOURCE_URL@
+@SOURCE_DESC@ (commit @COMMIT@), electrs @ELECTRS_VERSION@ with
+Bitcoin Knots BLAKE2b header v2 support. Rust @RUST_VERSION@ and RocksDB @ROCKSDB_VERSION@
+(librocksdb, linked dynamically), both Debian's.
+
+Settings
+--------
+/etc/electrs/config.toml is written once on first installation and never touched by
+upgrades (it is not a conffile). The service reads only that file. Check at least:
+
+  cookie_file   the node's .cookie (the electrs user must be able to read it: add it to the
+                node's group, e.g. "adduser electrs bitcoin", and set rpccookieperms=group in
+                bitcoin.conf), or auth = "user:password" for an rpcauth user
+  db_dir        where the index goes (about 50 GB on mainnet)
+
+then: systemctl restart electrs; journalctl -fu electrs. The first indexing of mainnet
+takes hours; wallets are served once it reaches the tip. The node must not be pruned.
+
+Index elsewhere
+---------------
+The unit's filesystem is read-only except /var/lib/electrs. For another db_dir:
+
+  mkdir -p /data/electrs && chown electrs:electrs /data/electrs
+  systemctl edit electrs     # add:
+      [Unit]
+      RequiresMountsFor=/data/electrs
+      [Service]
+      ReadWritePaths=/data/electrs
+
+Wallets on other machines
+-------------------------
+electrs speaks plain TCP. Keep electrum_rpc_addr on 127.0.0.1 and let a TLS proxy (nginx
+"stream" with ssl, stunnel) listen on the LAN, e.g. 50002 -> 127.0.0.1:50001. Wallets that
+check headers themselves need to understand the 164-byte v2 headers of the BLAKE2b chain.
+
+Removal
+-------
+"apt purge electrs" removes /etc/electrs/config.toml; the index and the electrs user stay.

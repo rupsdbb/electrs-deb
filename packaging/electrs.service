@@ -1,0 +1,62 @@
+[Unit]
+Description=electrs (Electrum server, rs-electrum-server: Bitcoin Knots BLAKE2b)
+Documentation=https://github.com/rupsdbb/rs-electrum-server
+After=network-online.target bitcoind.service
+Wants=network-online.target
+# A persistent failure (no node yet, wrong cookie path) stops after 10 attempts in 30 minutes
+# and shows as failed. Once fixed: systemctl reset-failed electrs && systemctl start electrs
+StartLimitIntervalSec=30min
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=electrs
+Group=electrs
+# Only /etc/electrs/config.toml (not ./electrs.toml or ~/.electrs/config.toml).
+ExecStart=/usr/bin/electrs --skip-default-conf-files --conf /etc/electrs/config.toml
+Restart=on-failure
+RestartSec=30
+# electrs stops on SIGTERM after finishing the current index batch; RocksDB flushes on close.
+TimeoutStopSec=300
+# RocksDB keeps many table files open.
+LimitNOFILE=65536
+UMask=0027
+
+# Sandbox. Read-only filesystem except the default index directory. A db_dir elsewhere needs
+# a drop-in (see /usr/share/doc/electrs/README.Debian):
+#   /etc/systemd/system/electrs.service.d/data.conf
+#     [Unit]
+#     RequiresMountsFor=/data/electrs
+#     [Service]
+#     ReadWritePaths=/data/electrs
+StateDirectory=electrs
+StateDirectoryMode=0750
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
