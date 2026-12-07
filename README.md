@@ -106,10 +106,10 @@ keeps N versions per architecture (see Pruning). `--init` creates the layout and
 
 ```sh
 ./watch-electrs-releases.sh --check           # or: wait for the timer's report
-./build-electrs-deb.sh v0.11.1-blake2b.2     # stops for review: read the compare link
-./build-electrs-deb.sh v0.11.1-blake2b.2 --accept-upstream
-git add upstream-reviewed && git commit -m "Accept electrs v0.11.1-blake2b.2"
-./publish-electrs-deb.sh --prune-pool 2 ~/electrs-deb-build/out/electrs_0.11.1+blake2b.2-1_*.deb
+./build-electrs-deb.sh v0.11.1-blake2b.3     # stops for review: read the compare link
+./build-electrs-deb.sh v0.11.1-blake2b.3 --accept-upstream
+git add upstream-reviewed && git commit -m "Accept electrs v0.11.1-blake2b.3"
+./publish-electrs-deb.sh --prune-pool 2 ~/electrs-deb-build/out/electrs_0.11.1+blake2b.3-1_*.deb
 ```
 
 On the arm64 machine: sync the kit (with the committed `upstream-reviewed/`), build, publish.
@@ -201,6 +201,10 @@ service reads only that file. Set `cookie_file` or `auth`, and `db_dir`:
 - A `db_dir` outside `/var/lib/electrs` needs a `ReadWritePaths=` drop-in (`systemctl edit electrs`).
 - Until a node is reachable the service retries every 30 s and gives up after 10 tries
   (`systemctl reset-failed electrs`).
+- The unit does not wait for the network (default configuration: only 127.0.0.1). With a node
+  on another machine, or `electrum_rpc_addr` on a LAN address, add a drop-in
+  (`systemctl edit electrs`) with `Wants=network-online.target` and
+  `After=network-online.target` under `[Unit]`, so electrs starts once the network is up.
 - electrs 0.11 reads `/etc/electrs/config.toml` even for `--version` and `--help`; as a user
   without access to it, add `--skip-default-conf-files`.
 - `auth` and `cookie_file` must not both be set: electrs stops with "ambiguous configuration".
@@ -220,7 +224,8 @@ plain TCP to `electrum_rpc_addr`), with a certificate from your own CA:
 ```sh
 sudo apt install nginx libnginx-mod-stream openssl
 sudo electrs-nginx setup-tls --name electrs.home --listen 192.168.1.2:50002 \
-    --ca rootCA.pem --ca-key rootCA-key.pem [--allow 192.168.1.0/24] [--timer]
+    --ca "$(mkcert -CAROOT)/rootCA.pem" --ca-key "$(mkcert -CAROOT)/rootCA-key.pem" \
+    [--allow 192.168.1.0/24] [--timer]
 sudo electrs-nginx status            # enable / disable / renew; settings kept in /etc/electrs/nginx.env
 ```
 

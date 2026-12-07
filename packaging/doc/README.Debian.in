@@ -31,6 +31,21 @@ On a small machine, if wallet calls are slow while the mempool is synced, raise
 jsonrpc_timeout_secs (default 15) in config.toml, or set ignore_mempool = true if
 unconfirmed transactions are not needed.
 
+Node on another machine, or a LAN address
+-----------------------------------------
+The unit starts electrs without waiting for the network: with the default configuration it
+only uses 127.0.0.1. If daemon_rpc_addr/daemon_p2p_addr point to a node on another machine,
+or electrum_rpc_addr is a LAN address, let electrs wait until the network is configured:
+
+  systemctl edit electrs     # add:
+      [Unit]
+      Wants=network-online.target
+      After=network-online.target
+
+Without it electrs may start before the network is up, fail to connect or to bind, and be
+restarted every 30 s; after 10 tries in 30 minutes it stays failed until
+"systemctl reset-failed electrs" and a new start.
+
 Index elsewhere
 ---------------
 The unit's filesystem is read-only except /var/lib/electrs. For another db_dir:
@@ -50,19 +65,19 @@ electrs-nginx writes an nginx "stream" server (TLS on port 50002 -> electrs) fro
 
   apt install nginx libnginx-mod-stream openssl
   sudo electrs-nginx setup-tls --name electrs.example.lan --listen 192.168.1.2:50002 \
-      --ca ~/.local/share/mkcert/rootCA.pem --ca-key ~/.local/share/mkcert/rootCA-key.pem
+      --ca "$(mkcert -CAROOT)/rootCA.pem" --ca-key "$(mkcert -CAROOT)/rootCA-key.pem"
 
-issues a certificate for that name from your own CA (mkcert's or any other) into
-/etc/electrs/tls and enables the proxy; add --timer for automatic renewal (otherwise run
-"sudo electrs-nginx renew" before it expires). The renewal timer reads the CA where it was
-given, so keep it there, and not under /tmp or /var/tmp (the timer has a private /tmp).
-"sudo electrs-nginx status" shows the last renewal check and warns if it failed; a failed
-run also appears in "systemctl --failed". Options (--name, --listen, --allow,
---stream-dir) are saved to nginx.env, so "sudo electrs-nginx enable" later reuses them. With a
-certificate of your own instead, set TLS_CERT and TLS_KEY in nginx.env and run
-"sudo electrs-nginx enable --name ...". Then add the CA to each wallet and connect to
-ssl://electrs.example.lan:50002. Open the port in the firewall only for your LAN, or use
---allow 192.168.1.0/24.
+issues a certificate for that name from your own CA (mkcert's, as here, or any other: give
+its certificate and key) into /etc/electrs/tls and enables the proxy; add --timer for
+automatic renewal (otherwise run "sudo electrs-nginx renew" before it expires). The renewal
+timer reads the CA where it was given, so keep it there, and not under /tmp or /var/tmp (the
+timer has a private /tmp). "sudo electrs-nginx status" shows the last renewal check and
+warns if it failed; a failed run also appears in "systemctl --failed". Options (--name,
+--listen, --allow, --stream-dir) are saved to nginx.env, so "sudo electrs-nginx enable"
+later reuses them. With a certificate of your own instead, set TLS_CERT and TLS_KEY in
+nginx.env and run "sudo electrs-nginx enable --name ...". Then add the CA to each wallet and
+connect to ssl://electrs.example.lan:50002. Open the port in the firewall only for your LAN,
+or use --allow 192.168.1.0/24.
 
 nginx allows a single stream { } block. electrs-nginx finds it by itself: if your nginx
 configuration has one that includes a directory (include DIR/*.conf;), electrs.conf goes

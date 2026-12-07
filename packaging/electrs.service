@@ -1,8 +1,13 @@
 [Unit]
 Description=electrs (Electrum server, Bitcoin Knots BLAKE2b fork)
 Documentation=https://github.com/rupsdbb/electrs
-After=network-online.target bitcoind.service
-Wants=network-online.target
+# With the default configuration electrs only uses 127.0.0.1 (the node, and the Electrum port
+# behind nginx), so it does not wait for network-online.target; network.target orders its stop
+# before the network goes down, and the restarts below retry while the node is not ready yet.
+# A node on another machine, or electrum_rpc_addr on a LAN address, needs the network up at
+# start: add a drop-in with Wants=network-online.target and After=network-online.target
+# (see /usr/share/doc/electrs/README.Debian).
+After=network.target bitcoind.service
 # A persistent failure (no node yet, wrong cookie path) stops after 10 attempts in 30 minutes
 # and shows as failed. Once fixed: systemctl reset-failed electrs && systemctl start electrs
 StartLimitIntervalSec=30min
