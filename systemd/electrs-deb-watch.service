@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Builds a new electrs release when one appears (watch-electrs-releases.sh). Never publishes.
-# A systemd *user* unit for the account that builds; see the README ("Watching for new
-# releases"). Edit the path if the kit is not in ~/electrs-deb.
+# A systemd *user* unit for the account that builds; see the README ("Releasing a new
+# version"). Edit the path if the kit is not in ~/electrs-deb.
 [Unit]
 Description=Build new electrs releases as Debian packages (no publishing)
-Wants=network-online.target
-After=network-online.target
+# No network ordering: a user instance has no network-online.target, and the daily timer
+# runs long after boot. A run without network fails at the tag lookup, records nothing and
+# is repeated by the next run.
 
 [Service]
 Type=oneshot
