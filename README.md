@@ -264,6 +264,15 @@ sudo apt update                                  # the repository is gone for th
 
 ## Tests
 
+CI (`.github/workflows/ci.yml`) runs on every push to `main`, on pull requests, weekly and on
+demand. Every job runs for amd64 and arm64, each in a `debian:13` container: lint (`bash -n`,
+`sh -n`, shellcheck: errors fail, warnings are shown), `watch-test.sh`, `publish-test.sh` (with
+a throw-away key), the build of the newest reviewed tag (built twice and compared byte for
+byte; the packages are kept as artifacts for 7 days) and `knots-regtest.sh` with the pinned,
+signature-checked Bitcoin Knots release binaries. CI publishes nothing. `package-test.sh` needs
+a booted systemd and is not part of CI: run it on a Debian 13 test machine before a release.
+
+
 - `tests/watch-test.sh`: the release watcher, offline (a local git repository with tags and a
   stand-in build; no sudo, no network).
 - `tests/knots-regtest.sh <electrs> <bitcoind> [bitcoin-cli]`: electrs against a Bitcoin Knots regtest node

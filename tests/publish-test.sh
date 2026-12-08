@@ -21,7 +21,9 @@ fail() { echo "FAIL: $*"; F=$((F + 1)); FAILS+=("$*"); }
 t() { local what=$1; shift; if "$@" >/dev/null 2>&1; then pass "$what"; else fail "$what"; fi; }
 section() { printf '\n########## %s\n' "$*"; }
 
-T=$(mktemp -d); trap '[ ! -d "$T/other-gnupg" ] || gpgconf --homedir "$T/other-gnupg" --kill all 2>/dev/null; sudo rm -rf "$T"' EXIT
+# (0755: run as root, apt reads the repository as its _apt user, which must reach it; the
+# throw-away GPG home below is a 0700 directory of its own)
+T=$(mktemp -d); chmod 0755 "$T"; trap '[ ! -d "$T/other-gnupg" ] || gpgconf --homedir "$T/other-gnupg" --kill all 2>/dev/null; sudo rm -rf "$T"' EXIT
 R=$T/repo K=$T/keyring.gpg OUT=$T/out.log
 mkdir -p "$T/debs"
 pub() { "$PUB" --repo "$R" --keyring "$K" --dist trixie "$@" > "$OUT" 2>&1; }

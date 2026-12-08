@@ -1,0 +1,175 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Continuous integration of the kit: every job runs for amd64 and arm64, each in a Debian 13
+# container (the release the package is built for). Nothing is published.
+#
+# Not covered here: tests/package-test.sh, which needs a booted systemd (service starts,
+# masking, the renewal timer, nginx); run it on a Debian 13 test machine before a release.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1"      # weekly: notice when Debian updates break the build
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  MAINTAINER: "electrs-deb CI <ci@example.invalid>"
+  # Bitcoin Knots release binaries for tests/knots-regtest.sh: checksums from the release's
+  # SHA256SUMS, whose signature by Luke Dashjr (1A3E761F19D2CC7785C5502EA291A2C45D0C504A) was
+  # verified when they were pinned here.
+  KNOTS_VERSION: 29.5.knots20260508
+  KNOTS_SHA256_amd64: 2e0c1a9f52d76ed1fa8ad3efce5d52dfacae1dfb161558c85ef37c9379ba3d13
+  KNOTS_SHA256_arm64: 47eb609d25f6de326dd0caaaab2cc093c3cc05540e18f203a6d8f60e33277569
+
+jobs:
+  lint:
+    name: lint (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    container: debian:13
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends shellcheck
+      - name: Syntax
+        run: |
+          set -e
+          for f in *.sh lib/*.sh tests/*.sh packaging/electrs-nginx; do bash -n "$f"; done
+          for f in packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm; do sh -n "$f"; done
+      - name: shellcheck (errors fail, warnings are shown)
+        run: |
+          shellcheck -S warning -x *.sh lib/*.sh tests/*.sh packaging/electrs-nginx packaging/DEBIAN/* || true
+          shellcheck -S error -x *.sh lib/*.sh tests/*.sh packaging/electrs-nginx packaging/DEBIAN/*
+
+  watch-test:
+    name: watch-test (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    container: debian:13
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends git ca-certificates python3 dpkg util-linux
+      - name: watch-test
+        run: |
+          cp config.env.example config.env
+          bash tests/watch-test.sh
+
+  publish-test:
+    name: publish-test (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    container: debian:13
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends sudo ca-certificates gnupg gpg-agent gpgv apt-utils dpkg-dev python3
+      - name: Repository with a throw-away key
+        run: |
+          cp config.env.example config.env
+          sed -i "s/^MAINTAINER=.*/MAINTAINER=\"$MAINTAINER\"/" config.env
+          ./publish-electrs-deb.sh --init --url file:///srv/apt/electrs
+      - name: publish-test
+        run: bash tests/publish-test.sh
+
+  build:
+    name: build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: debian:13
+      # The smoke test runs electrs in a network namespace (unshare -rn), which Docker's default
+      # seccomp profile does not allow.
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends sudo
+      - name: config.env
+        run: |
+          cp config.env.example config.env
+          sed -i "s/^MAINTAINER=.*/MAINTAINER=\"$MAINTAINER\"/" config.env
+      - name: Build the newest reviewed tag
+        run: ./build-electrs-deb.sh --workspace "$RUNNER_TEMP/ws"
+      - name: Build again and compare (reproducible)
+        run: |
+          set -e
+          deb=$(ls "$RUNNER_TEMP"/ws/out/electrs_*_${{ matrix.arch }}.deb)
+          sha256sum "$deb" > "$RUNNER_TEMP/first.sha256"
+          ./build-electrs-deb.sh --workspace "$RUNNER_TEMP/ws"
+          sha256sum -c "$RUNNER_TEMP/first.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electrs-deb-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/ws/out/electrs_*
+            ${{ runner.temp }}/ws/logs/build-*.log
+          retention-days: 7
+
+  knots-regtest:
+    name: knots-regtest (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04, knots: x86_64-linux-gnu }
+          - { arch: arm64, runner: ubuntu-24.04-arm, knots: aarch64-linux-gnu }
+    runs-on: ${{ matrix.runner }}
+    container: debian:13
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates curl python3 dpkg
+      - uses: actions/download-artifact@v4
+        with:
+          name: electrs-deb-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out
+      - name: The packaged electrs and its libraries
+        run: |
+          set -e
+          deb=$(find "$RUNNER_TEMP/out" -name "electrs_*_${{ matrix.arch }}.deb" | head -n 1)
+          apt-get install -y -q --no-install-recommends "$deb"    # also pulls in librocksdb
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/pkg"
+      - name: Bitcoin Knots (official release, pinned)
+        run: |
+          set -e
+          f=bitcoin-$KNOTS_VERSION-${{ matrix.knots }}.tar.gz
+          curl -fsSL -o "$RUNNER_TEMP/$f" "https://bitcoinknots.org/files/29.x/$KNOTS_VERSION/$f"
+          sum=$(printenv KNOTS_SHA256_${{ matrix.arch }})
+          echo "$sum  $RUNNER_TEMP/$f" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
+      - name: knots-regtest
+        run: |
+          bash tests/knots-regtest.sh "$RUNNER_TEMP/pkg/usr/bin/electrs" \
+            "$RUNNER_TEMP"/bitcoin-*/bin/bitcoind "$RUNNER_TEMP"/bitcoin-*/bin/bitcoin-cli
