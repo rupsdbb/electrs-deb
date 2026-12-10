@@ -3,7 +3,7 @@
 [![CI](https://github.com/rupsdbb/electrs-deb/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rupsdbb/electrs-deb/actions/workflows/ci.yml)
 
 Build and publish a native Debian package of [electrs](https://github.com/romanz/electrs)
-from [rupsdbb/electrs](https://github.com/rupsdbb/electrs) (branch `blake2b-0.11`): romanz/electrs
+from [rupsdbb/electrs](https://github.com/rupsdbb/electrs) (releases are tagged on `main`): romanz/electrs
 0.11 with Jason Sopko's support for Bitcoin Knots' BLAKE2b chain (164-byte header v2 blocks,
 from [jasonsopko/electrs](https://github.com/jasonsopko/electrs)), for your own APT repository.
 Built from source with Debian's own Rust and RocksDB; every build verifies the release

@@ -55,7 +55,7 @@ tag v0.10.10-blake2b.12
 ok "$(W --min-age 1)" 0 "--min-age waits for a newly seen tag"; ok "$(calls)" 3 "  (no build yet)"
 # after a manual build of a branch or commit (LAST_REF is not a tag): compared as versions
 a=$(dpkg --print-architecture)
-printf 'LAST_REF=blake2b-0.11\nLAST_UPSTREAM=0.10.10+blake2b.12+git20270101.000000.abcdef0\n' > "$T/ws/state/$a/last.env"
+printf 'LAST_REF=main\nLAST_UPSTREAM=0.10.10+blake2b.12+git20270101.000000.abcdef0\n' > "$T/ws/state/$a/last.env"
 ok "$(W --check)" 0 "a newer snapshot build: the tag is not newer, nothing to do"
 printf 'LAST_REF=0123456789abcdef0123456789abcdef01234567\nLAST_UPSTREAM=0.10.10+blake2b.11+git20270101.000000.abcdef0\n' > "$T/ws/state/$a/last.env"
 ok "$(W --check)" 4 "an older snapshot build: the tag is newer"
