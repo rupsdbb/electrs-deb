@@ -121,13 +121,14 @@ jobs:
           sed -i "s/^MAINTAINER=.*/MAINTAINER=\"$MAINTAINER\"/" config.env
       - name: Build the newest reviewed tag
         run: ./build-electrs-deb.sh --workspace "$RUNNER_TEMP/ws"
-      - name: Build again and compare (reproducible)
+      - name: Build again in an empty workspace and compare (reproducible)
         run: |
           set -e
-          deb=$(ls "$RUNNER_TEMP"/ws/out/electrs_*_${{ matrix.arch }}.deb)
-          sha256sum "$deb" > "$RUNNER_TEMP/first.sha256"
-          ./build-electrs-deb.sh --workspace "$RUNNER_TEMP/ws"
-          sha256sum -c "$RUNNER_TEMP/first.sha256"
+          ./build-electrs-deb.sh --workspace "$RUNNER_TEMP/ws2"
+          a=$(ls "$RUNNER_TEMP"/ws/out/electrs_*_${{ matrix.arch }}.deb)
+          b=$(ls "$RUNNER_TEMP"/ws2/out/electrs_*_${{ matrix.arch }}.deb)
+          [ "$(basename "$a")" = "$(basename "$b")" ] || { echo "different versions: $a $b"; exit 1; }
+          cmp "$a" "$b" && echo "identical: $(basename "$a")"
       - uses: actions/upload-artifact@v4
         with:
           name: electrs-deb-${{ matrix.arch }}

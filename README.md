@@ -66,10 +66,13 @@ commit hash works too (a snapshot, see Versions).
 | Rust crates | `Cargo.lock` | `cargo --locked` (crates.io checksums); the build must not change the lock file |
 
 **Review gate.** A tag not yet in `upstream-reviewed/tags` stops the build (exit 3) with a
-compare link. Read the changes, then `build-electrs-deb.sh <tag> --accept-upstream` and commit
-`upstream-reviewed/`. A change of the licence or the option list stops it the same way. A
-recorded tag that now points to another commit (re-tagged) is refused outright, also with
-`--accept-upstream`. A branch or commit is built on its commit signature alone.
+compare link, and with the diff when the licence or the option list changed as well. Read the
+changes, then `build-electrs-deb.sh <tag> --accept-upstream` and commit `upstream-reviewed/`.
+A change of the licence or the option list stops a reviewed tag the same way. A recorded tag
+that now points to another commit (re-tagged) is refused outright, also with
+`--accept-upstream`, before anything is written. The snapshot of the licence and option list
+belongs to the newest accepted tag: accepting or rebuilding an older tag leaves it alone. A
+branch or commit is built on its commit signature alone.
 
 **Checks before packaging:** binary for this architecture and linked to Debian's
 `librocksdb`; `dpkg-shlibdeps` dependencies; `electrs-nginx` syntax;
@@ -87,7 +90,9 @@ it reports is shown, but does not stop the build.
 
 **Output:** `out/electrs_<version>-<rev>_<arch>.deb` with `.sha256` (written only after every
 check passed; the publish script requires it) and `.buildinfo` (commit, tag object, signing
-key, Rust and RocksDB versions, binary checksum). Timestamps come from the changelog entry.
+key, Rust and RocksDB versions, binary checksum). Timestamps come from the changelog entry,
+whose date is the source commit's time (a new revision of the same commit: one second after
+the previous entry), so two empty workspaces build the same package.
 
 **Versions:** tag `v0.11.1-blake2b.1` → `0.11.1+blake2b.1-1`; a commit after it →
 `0.11.1+blake2b.1+git<UTC date>.<commit>-1`, which sorts above the tag and below the next one.
@@ -269,8 +274,8 @@ sudo apt update                                  # the repository is gone for th
 CI (`.github/workflows/ci.yml`) runs on every push to `main`, on pull requests, weekly and on
 demand. Every job runs for amd64 and arm64, each in a `debian:13` container: lint (`bash -n`,
 `sh -n`, shellcheck: errors fail, warnings are shown), `watch-test.sh`, `publish-test.sh` (with
-a throw-away key), the build of the newest reviewed tag (built twice and compared byte for
-byte; the packages are kept as artifacts for 7 days) and `knots-regtest.sh` with the pinned,
+a throw-away key), the build of the newest reviewed tag (built again in an empty workspace and compared byte
+for byte; the packages are kept as artifacts for 7 days) and `knots-regtest.sh` with the pinned,
 signature-checked Bitcoin Knots release binaries. CI publishes nothing. `package-test.sh` needs
 a booted systemd and is not part of CI: run it on a Debian 13 test machine before a release.
 

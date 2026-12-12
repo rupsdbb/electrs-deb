@@ -46,6 +46,9 @@ for arg in "$@"; do case $arg in -h|--help) usage ;; esac; done
 case "${MAINTAINER:-}" in
   ""|*@example.org*) echo "set MAINTAINER in $KIT/config.env (it goes into the package)" >&2; exit 2 ;;
 esac
+# Debian control and changelog format: "Name <address>".
+[[ $MAINTAINER =~ ^[^\<\>@]*[^[:space:]\<\>@][[:space:]]+\<[^[:space:]\<\>]+@[^[:space:]\<\>]+\>$ ]] \
+  || { echo "MAINTAINER in $KIT/config.env must look like: Your Name <you@example.net> (got: $MAINTAINER)" >&2; exit 2; }
 : "${SOURCE_URL:?set SOURCE_URL in config.env}"
 TAG_PATTERN=${TAG_PATTERN:-v*-blake2b.*}
 SIGNING_KEY=$(tr -d ' ' <<<"${SIGNING_KEY:-}" | tr a-f A-F)
@@ -231,36 +234,54 @@ echo "electrs $CARGO_VERSION, package upstream version $UPSTREAM, RocksDB ${ROCK
 
 # ----------------------------------------------------------------------------- review gate
 step "Review gate"
+newest_pin() { awk '{ print $1 }' "$PINS" 2>/dev/null | sort -V | tail -n 1; }
+pinned=""
+[ "$IS_TAG" = 0 ] || pinned=$(awk -v t="$REF" '$1 == t { print $2 }' "$PINS" 2>/dev/null || true)
+# A recorded tag that now points elsewhere is refused before anything is written.
+[ -z "$pinned" ] || [ "$pinned" = "$COMMIT" ] \
+  || die "tag $REF was reviewed as $pinned but now points to $COMMIT (re-tagged upstream): refusing"
 if [ "$ACCEPT" = 1 ]; then
-  bash "$KIT/lib/drift.sh" snapshot "$SRC" "$REVIEWED"
   if [ "$IS_TAG" = 1 ]; then
     touch "$PINS"
-    old=$(awk -v t="$REF" '$1 == t { print $2 }' "$PINS")
-    [ -z "$old" ] || [ "$old" = "$COMMIT" ] || die "tag $REF was reviewed as $old but now points to $COMMIT (re-tagged upstream): refusing"
     awk -v t="$REF" '$1 != t' "$PINS" > "$PINS.new"; echo "$REF $COMMIT" >> "$PINS.new"
     sort -V "$PINS.new" > "$PINS"; rm -f "$PINS.new"
+    pinned=$COMMIT
   fi
-  echo "recorded $([ "$IS_TAG" = 1 ] && echo "tag $REF and ")the upstream files of $SHORT as reviewed in $REVIEWED (commit it)"
+  # The snapshot of the licence and option list belongs to the newest accepted tag (or to the
+  # branch or commit accepted): accepting an older tag records only its pin.
+  if [ "$IS_TAG" = 0 ] || [ "$(newest_pin)" = "$REF" ]; then
+    bash "$KIT/lib/drift.sh" snapshot "$SRC" "$REVIEWED"
+    echo "recorded $([ "$IS_TAG" = 1 ] && echo "tag $REF and ")the upstream files of $SHORT as reviewed in $REVIEWED (commit it)"
+  else
+    echo "recorded tag $REF as reviewed; the snapshot of the upstream files stays that of $(newest_pin) (commit upstream-reviewed/)"
+  fi
 fi
-if [ "$IS_TAG" = 1 ]; then
-  pinned=$(awk -v t="$REF" '$1 == t { print $2 }' "$PINS" 2>/dev/null || true)
-  if [ -z "$pinned" ]; then
-    review "tag $REF ($COMMIT) is not yet reviewed. Read what changed:
-  $HOMEPAGE/compare/$(tail -1 "$PINS" 2>/dev/null | awk '{print $1}' | grep . || echo "v$CARGO_VERSION")...$REF
+# The licence and option list are compared for a branch or commit, a tag not yet reviewed, and
+# the newest reviewed tag; an older reviewed tag was compared when it was accepted.
+drift=0
+if [ "$IS_TAG" = 0 ] || [ -z "$pinned" ] || [ "$(newest_pin)" = "$REF" ]; then
+  bash "$KIT/lib/drift.sh" compare "$REVIEWED" "$SRC" > "$WS/logs/upstream-drift.diff" || drift=1
+fi
+if [ "$IS_TAG" = 1 ] && [ -z "$pinned" ]; then
+  [ "$drift" = 0 ] || cat "$WS/logs/upstream-drift.diff"
+  review "tag $REF ($COMMIT) is not yet reviewed. Read what changed:
+  $HOMEPAGE/compare/$(newest_pin | grep . || echo "v$CARGO_VERSION")...$REF
+$([ "$drift" = 0 ] || echo "  electrs's licence or option list changed as well (diff above, also in $WS/logs/upstream-drift.diff):
+  check packaging/config.toml and the unit against it.")
 then run: build-electrs-deb.sh $REF --accept-upstream   and commit upstream-reviewed/"
-  fi
-  [ "$pinned" = "$COMMIT" ] || die "tag $REF was reviewed as $pinned but now points to $COMMIT (re-tagged upstream): refusing"
-  echo "tag $REF reviewed ($COMMIT)"
-else
-  echo "not a tag: building commit $SHORT on its signature alone"
 fi
-if ! bash "$KIT/lib/drift.sh" compare "$REVIEWED" "$SRC" > "$WS/logs/upstream-drift.diff"; then
+if [ "$IS_TAG" = 1 ]; then echo "tag $REF reviewed ($COMMIT)"; else echo "not a tag: building commit $SHORT on its signature alone"; fi
+if [ "$drift" = 1 ]; then
   cat "$WS/logs/upstream-drift.diff"
   review "electrs's licence or option list changed since the last review (diff above, also in
   $WS/logs/upstream-drift.diff). Check packaging/config.toml and the unit against it, then
   re-run with --accept-upstream and commit upstream-reviewed/."
 fi
-echo "upstream licence and options match the reviewed copy"
+if [ -f "$WS/logs/upstream-drift.diff" ] && [ "$drift" = 0 ] && { [ "$IS_TAG" = 0 ] || [ "$(newest_pin)" = "$REF" ]; }; then
+  echo "upstream licence and options match the reviewed copy"
+else
+  echo "older reviewed tag: its licence and options were compared when it was accepted"
+fi
 if [ "$CHECK_ONLY" = 1 ]; then step "Preflight passed (--check)"; exit 0; fi
 
 # ----------------------------------------------------------------------------- build
@@ -280,7 +301,7 @@ if [ ! -e "$BLD/.done" ]; then
     cd "$SRC"
     retry 3 cargo fetch --locked
     export CARGO_TARGET_DIR=$WS/build/target-$DEB_ARCH SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-    export RUSTFLAGS="-C relro-level=full --remap-path-prefix=$SRC=/build/electrs --remap-path-prefix=$CARGO_HOME=/cargo"
+    export RUSTFLAGS="-C relro-level=full --remap-path-prefix=$SRC=/build/electrs --remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=$CARGO_TARGET_DIR=/target"
     # Debian's librocksdb instead of the bundled copy (rust-librocksdb-sys honours these).
     export ROCKSDB_INCLUDE_DIR=/usr/include ROCKSDB_LIB_DIR=/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)
     export CFLAGS="-O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2" CXXFLAGS="-O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2"
@@ -333,6 +354,13 @@ fi
 echo "package version $DEB_VERSION (inputs $FPR; last build ${LAST_UPSTREAM:-none}${LAST_REVISION:+-$LAST_REVISION})"
 
 bullet() { printf '%s\n' "$*" | fold -s -w 74 | sed -e 's/ *$//' -e '1s/^/  * /' -e '2,$s/^/    /'; }
+# The entry's date (and so every timestamp in the package) is the source commit's time, or one
+# second after the previous entry when that is later: two empty workspaces give the same package.
+ENTRY_EPOCH=$(git -C "$SRC" log -1 --format=%ct)
+if [ -f "$STATE/changelog" ]; then
+  prev=$(dpkg-parsechangelog -l "$STATE/changelog" -S Timestamp)
+  [ "$ENTRY_EPOCH" -gt "$prev" ] || ENTRY_EPOCH=$((prev + 1))
+fi
 CHANGELOG=$(mktemp)
 if [ "$DEB_VERSION" = "$LAST_UPSTREAM-$LAST_REVISION" ]; then
   cp "$STATE/changelog" "$CHANGELOG"
@@ -348,7 +376,7 @@ else
     fi
     [ -z "$LAST_RUST" ] || [ "$LAST_RUST" = "$RUST_VERSION" ] || bullet "Rust: $LAST_RUST -> $RUST_VERSION."
     for m in "${MESSAGES[@]}"; do bullet "$m"; done
-    echo; echo " -- $MAINTAINER  $(date -R)"
+    echo; echo " -- $MAINTAINER  $(LC_ALL=C TZ=UTC date -R -d "@$ENTRY_EPOCH")"
     if [ -f "$STATE/changelog" ]; then echo; cat "$STATE/changelog"; fi
   } > "$CHANGELOG"
 fi

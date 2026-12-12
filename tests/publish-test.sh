@@ -33,8 +33,8 @@ state() { sha256sum "$R/dists/trixie/InRelease" | cut -d' ' -f1; find "$R/pool" 
 fake() {
   local p=$1 v=$2 a=$3 d=$T/b/$1-$2-$3
   rm -rf "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/$p"
-  printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: Test <test@example.invalid>\nDepends: libc6\nDescription: stand-in for %s\n test package\n' \
-    "$p" "$v" "$a" "$p" > "$d/DEBIAN/control"
+  printf 'Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: Test <test@example.invalid>\nDepends: %s\nDescription: stand-in for %s\n test package\n' \
+    "$p" "$v" "$a" "${DEPENDS:-libc6}" "$p" > "$d/DEBIAN/control"
   echo "${4:-}" > "$d/usr/share/doc/$p/variant"
   local f=$T/debs/${p}_${v}_$a.deb
   dpkg-deb --root-owner-group -b "$d" "$f" >/dev/null
@@ -136,6 +136,18 @@ t "by-hash keeps at most 6 files" bash -c "[ \$(ls '$R/dists/trixie/main/binary-
 t "by-hash keeps at most 6 SHA512 files" bash -c "[ \$(ls '$R/dists/trixie/main/binary-amd64/by-hash/SHA512' | wc -l) -le 6 ]"
 m=$(apt_read electrs)
 t "apt sees 1.3-1 as the newest" bash -c "echo '$m' | head -1 | grep -q '1.3-1'"
+
+section "6. Dependencies within the repository"
+# The pool now holds electrs 1.3-1 and 1.2-1. Two clauses on electrs must hold for one version.
+S0=$(state)
+X=$(DEPENDS="libc6, electrs (>= 1.2.5), electrs (<< 1.3)" fake electrs-extra 1.0-1 amd64)
+refused "a range no single version satisfies (each clause alone would)" "would only have" "$X"
+X=$(DEPENDS="libc6, electrs (>= 1.2), electrs (<< 1.3)" fake electrs-extra 1.0-2 amd64)
+pub "$X"; rc=$?
+t "a range that one version satisfies is published" [ "$rc" = 0 ]
+X=$(DEPENDS="electrs (>= 9) | electrs-extra (>= 1.0-2)" fake electrs-more 1.0-1 amd64)
+pub "$X"; rc=$?
+t "alternatives: one satisfiable alternative is enough" [ "$rc" = 0 ]
 
 printf '\n########## %s passed, %s failed\n' "$P" "$F"
 for f in "${FAILS[@]}"; do echo "  FAILED: $f"; done

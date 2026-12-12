@@ -288,18 +288,40 @@ bad = False
 for name, versions in sorted(pkgs.items()):
     top = newest(versions)
     for field in ("Depends", "Recommends"):
+        plain = {}    # package -> [(op, version)]: every plain clause on it must hold at once
+        alt_clauses = []
         for clause in top.get(field, "").split(","):
-            # "a | b": either alternative is enough. An alternative from outside this
-            # repository (e.g. Debian's) cannot be judged here, so it counts as available.
             alts = []
             for alt in clause.split("|"):
                 m = re.fullmatch(r"\s*([a-z0-9.+-]+)(?::\S+)?\s*(?:\((\S+)\s+(\S+)\))?\s*", alt)
                 if not m or m.group(1) == name:
                     alts = None; break
                 alts.append(m.groups())
-            if not alts or any(dep not in pkgs for dep, _, _ in alts):
+            if not alts:
                 continue
-            if any(any(op is None or dpkg(p["Version"], OPS[op], v) for p in pkgs[dep]) for dep, op, v in alts):
+            if len(alts) == 1:
+                dep, op, v = alts[0]
+                if dep in pkgs:
+                    plain.setdefault(dep, []).append((op, v))
+            else:
+                alt_clauses.append(alts)
+        def fits(p, cons):
+            return all(op is None or dpkg(p["Version"], OPS[op], v) for op, v in cons)
+        # "foo (>= 1), foo (<< 2)": one version must satisfy both, not each on its own.
+        for dep, cons in sorted(plain.items()):
+            if not any(fits(p, cons) for p in pkgs[dep]):
+                bad = True
+                want = ", ".join(f"{op} {v}" for op, v in cons if op)
+                have = ", ".join(sorted(p["Version"] for p in pkgs[dep]))
+                print(f"ERROR: {sys.argv[2]}: {name} {top['Version']} {field.lower()} {dep} ({want}), "
+                      f"but this repository would only have {have}. Publish a matching package "
+                      f"too (or keep it: a larger --prune-pool).", file=sys.stderr)
+        # "a | b": either alternative is enough. An alternative from outside this repository
+        # (e.g. Debian's) cannot be judged here, so it counts as available.
+        for alts in alt_clauses:
+            if any(dep not in pkgs for dep, _, _ in alts):
+                continue
+            if any(fits(p, [(op, v)]) for dep, op, v in alts for p in pkgs[dep]):
                 continue
             bad = True
             want = " | ".join(f"{dep}" + (f" ({op} {v})" if op else "") for dep, op, v in alts)
